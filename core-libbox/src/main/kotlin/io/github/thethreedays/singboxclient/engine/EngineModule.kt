@@ -11,7 +11,7 @@ import io.github.thethreedays.singboxclient.core.PlatformBridge
  * 这样 app 不用在编译期知道当前链的是桩还是真核心。
  */
 object EngineModule : EngineHost {
-    override val capabilities = EngineCapabilities(libboxLinked = true, urlTest = true)
+    override val capabilities = EngineCapabilities(libboxLinked = true, urlTest = true, traffic = true)
 
     @Volatile
     internal var applicationContext: Context? = null

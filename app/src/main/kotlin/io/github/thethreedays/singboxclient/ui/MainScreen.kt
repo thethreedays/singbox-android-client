@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -28,13 +29,15 @@ private enum class Tab(val label: String) {
     Home("首页"),
     Subscriptions("订阅"),
     Nodes("节点"),
-    Settings("设置"),
+    Traffic("流量"),
+    More("更多"),
 }
 
 @Composable
 fun MainScreen(session: SessionController) {
     val state by session.state.collectAsStateWithLifecycle()
     var tabIndex by rememberSaveable { mutableIntStateOf(0) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
     val tab = Tab.entries[tabIndex]
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(state.message) {
@@ -42,6 +45,7 @@ fun MainScreen(session: SessionController) {
         snackbar.showSnackbar(message)
         session.consumeMessage()
     }
+    AppLock(enabled = state.appLock) {
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
@@ -56,7 +60,8 @@ fun MainScreen(session: SessionController) {
                                     Tab.Home -> Icons.Filled.Home
                                     Tab.Subscriptions -> Icons.Filled.Info
                                     Tab.Nodes -> Icons.Filled.Check
-                                    Tab.Settings -> Icons.Filled.Settings
+                                    Tab.Traffic -> Icons.Filled.Info
+                                    Tab.More -> Icons.Filled.Settings
                                 },
                                 contentDescription = item.label,
                             )
@@ -68,16 +73,24 @@ fun MainScreen(session: SessionController) {
         },
     ) { padding ->
         val modifier = Modifier.padding(padding)
-        when (tab) {
-            Tab.Home -> HomeScreen(state, session::connect, session::disconnect, modifier)
-            Tab.Subscriptions -> SubscriptionScreen(state, session, modifier)
-            Tab.Nodes -> NodeScreen(state, session::select, session::testLatency, modifier)
-            Tab.Settings -> SettingsScreen(
+        when {
+            showSettings -> SettingsScreen(
                 state = state,
                 onFakeIp = session::setFakeIp,
                 onDnsRace = session::setDnsRace,
+                onInterval = session::setSubscriptionInterval,
+                onAppLock = session::setAppLock,
+                onBack = { showSettings = false },
                 modifier = modifier,
             )
+            tab == Tab.Home -> HomeScreen(state, session::connect, session::disconnect, modifier)
+            tab == Tab.Subscriptions -> SecretGate(state.appLock) {
+                SubscriptionScreen(state, session, modifier)
+            }
+            tab == Tab.Nodes -> NodeScreen(state, session::select, session::testLatency, modifier)
+            tab == Tab.Traffic -> TrafficScreen(session, state.trafficAvailable, modifier)
+            tab == Tab.More -> MoreScreen(state, session, onOpenSettings = { showSettings = true }, modifier = modifier)
         }
+    }
     }
 }

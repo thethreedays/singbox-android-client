@@ -72,8 +72,65 @@ class LogRedactorTest {
         assertFalse(cleaned.contains("token@"))
         assertFalse(cleaned.contains("abcd"))
         assertFalse(cleaned.contains("secret"))
+        assertFalse(cleaned.contains("/sub"))
         assertTrue(cleaned.contains("vmess://***"))
-        assertTrue(cleaned.contains("https://***@example.com/sub?token=***"))
+        assertTrue(cleaned.contains("https://***@example.com/***"))
+    }
+
+    @Test
+    fun stripsAddressesUuidsAndKnownSecrets() {
+        val raw = "dial 203.0.113.8 [2001:db8::1] id 123e4567-e89b-12d3-a456-426614174000 host node.example"
+        val cleaned = LogRedactor.redact(raw, listOf("node.example", "super-secret-token"))
+        assertFalse(cleaned.contains("203.0.113.8"))
+        assertFalse(cleaned.contains("2001:db8"))
+        assertFalse(cleaned.contains("123e4567"))
+        assertFalse(cleaned.contains("node.example"))
+        assertTrue(cleaned.contains("dial"))
+    }
+}
+
+class LogRingTest {
+    @Test
+    fun dropsOldestWhenFull() {
+        val ring = LogRing(2)
+        ring.append(1, LogLevel.INFO, "app", "a")
+        ring.append(2, LogLevel.INFO, "app", "b")
+        ring.append(3, LogLevel.WARN, "app", "c")
+        val snapshot = ring.snapshot()
+        assertEquals(2, snapshot.size)
+        assertEquals("b", snapshot[0].message)
+        assertEquals("c", snapshot[1].message)
+    }
+
+    @Test
+    fun exportFiltersLevelAndQuery() {
+        val ring = LogRing(8)
+        ring.append(1, LogLevel.DEBUG, "app", "noise")
+        ring.append(2, LogLevel.ERROR, "core", "failed handshake")
+        val text = ring.export(LogLevel.WARN, "hand")
+        assertTrue(text.contains("failed handshake"))
+        assertFalse(text.contains("noise"))
+    }
+}
+
+class RuleSetCheckTest {
+    @Test
+    fun acceptsWhenUnpinnedAndRejectsMismatch() {
+        val bytes = "srs".toByteArray()
+        val accepted = RuleSetCheck.decide(bytes, null) as RuleSetVerdict.Accepted
+        assertEquals(64, accepted.sha256.length)
+        val wrong = "a".repeat(64)
+        val rejected = RuleSetCheck.decide(bytes, wrong)
+        assertTrue(rejected is RuleSetVerdict.Rejected)
+        val again = RuleSetCheck.decide(bytes, accepted.sha256)
+        assertTrue(again is RuleSetVerdict.Accepted)
+    }
+
+    @Test
+    fun rejectsOversizedPayload() {
+        val huge = ByteArray(CoreLimits.RULESET_MAX_BYTES + 1)
+        val verdict = RuleSetCheck.decide(huge, null)
+        assertTrue(verdict is RuleSetVerdict.Rejected)
     }
 }
 

@@ -2,13 +2,20 @@ package io.github.thethreedays.singboxclient.ui
 
 import android.app.Activity
 import android.os.Bundle
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
+import android.view.ViewGroup
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import io.github.thethreedays.singboxclient.HangxianApp
 
-class MainActivity : ComponentActivity() {
+/**
+ * 用 FragmentActivity 是因为生物识别对话框要挂在它上面。
+ * Compose 的 setContent 只认 ComponentActivity，所以这里自己放一个 ComposeView，并接上生命周期。
+ */
+class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val session = (application as HangxianApp).session
@@ -19,13 +26,23 @@ class MainActivity : ComponentActivity() {
                 session.onVpnPermissionDenied()
             }
         }
-        setContent {
-            HangxianTheme {
-                LaunchedEffect(session) {
-                    session.vpnPermission.collect { vpnPermission.launch(it) }
+        val composeView = ComposeView(this).apply {
+            setViewTreeLifecycleOwner(this@MainActivity)
+            setViewTreeSavedStateRegistryOwner(this@MainActivity)
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            setContent {
+                HangxianTheme {
+                    androidx.compose.runtime.LaunchedEffect(session) {
+                        session.vpnPermission.collect { vpnPermission.launch(it) }
+                    }
+                    MainScreen(session)
                 }
-                MainScreen(session)
             }
         }
+        setContentView(composeView)
     }
 }

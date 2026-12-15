@@ -28,6 +28,9 @@ fun SettingsScreen(
     state: SessionUiState,
     onFakeIp: (Boolean) -> Unit,
     onDnsRace: (Boolean) -> Unit,
+    onInterval: (Int) -> Unit,
+    onAppLock: (Boolean) -> Unit,
+    onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -36,6 +39,7 @@ fun SettingsScreen(
         modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        Button(onClick = onBack) { Text("返回") }
         Text("设置", style = MaterialTheme.typography.headlineSmall)
         Text("核心 sing-box ${SingBoxPin.VERSION}。内存软上限 $memoryMb MiB。")
         Text(
@@ -49,6 +53,26 @@ fun SettingsScreen(
             checked = state.fakeIp,
             onCheckedChange = onFakeIp,
         )
+        ToggleRow(
+            title = "应用锁",
+            detail = "打开后，进入应用以及查看订阅、日志、面板都要生物识别或设备密码。隧道和后台刷新不因此停掉。",
+            checked = state.appLock,
+            onCheckedChange = onAppLock,
+        )
+        Text("订阅自动更新", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "默认关闭。打开后按所选间隔在有网络且电量不低时刷新。失败会留下旧节点。",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(0 to "关闭", 6 to "6 小时", 12 to "12 小时", 24 to "24 小时").forEach { (hours, label) ->
+                androidx.compose.material3.FilterChip(
+                    selected = state.subscriptionUpdateHours == hours,
+                    onClick = { onInterval(hours) },
+                    label = { Text(label) },
+                )
+            }
+        }
         ToggleRow(
             title = "DNS 竞速",
             detail = "两条 DoH 同时问，谁先给出可用答案用谁。两条都加密，所以默认开启。",

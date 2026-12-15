@@ -40,6 +40,7 @@ object ConfigGenerator {
             add(it.tag)
             add(it.httpsUrl)
             add(it.outbound)
+            add(it.localPath.orEmpty())
         }
         return digest.digest().toHex()
     }
@@ -62,9 +63,9 @@ object ConfigGenerator {
             })
             put("dns", dns(settings))
             put("inbounds", buildJsonArray { add(tunInbound()) })
-            put("outbounds", outbounds(nodes, defaultTag))
+            put("outbounds", outbounds(nodes, defaultTag, ruleSets.any { it.outbound == "direct" }))
             put("route", route(ruleSets))
-            if (ruleSets.isNotEmpty()) {
+            if (ruleSets.any { it.localPath == null }) {
                 // 没有远程规则集时不落 cache.db。有 .srs 时才记住下载结果，避免每次启动都重新拉。
                 // 不把 DNS 和 FakeIP 写进这个文件：那是访问历史，不该留在磁盘上。
                 put("experimental", buildJsonObject {
@@ -181,7 +182,7 @@ object ConfigGenerator {
         put("action", "respond")
     }
 
-    private fun outbounds(nodes: List<ProxyNode>, defaultTag: String): JsonArray = buildJsonArray {
+    private fun outbounds(nodes: List<ProxyNode>, defaultTag: String, ruleSetsUsesDirect: Boolean): JsonArray = buildJsonArray {
         add(buildJsonObject {
             put("type", "selector")
             put("tag", "proxy")
@@ -206,6 +207,13 @@ object ConfigGenerator {
             put("type", "block")
             put("tag", "block")
         })
+        // direct 只在用户明确把某条规则送到直连时才放进配置。没有这条出站，核心会拒绝启动，而不是悄悄改走别的。
+        if (ruleSetsUsesDirect) {
+            add(buildJsonObject {
+                put("type", "direct")
+                put("tag", "direct")
+            })
+        }
     }
 
     private fun outbound(node: ProxyNode): JsonObject = buildJsonObject {
@@ -299,12 +307,19 @@ object ConfigGenerator {
         if (ruleSets.isNotEmpty()) {
             put("rule_set", buildJsonArray {
                 ruleSets.forEach { ruleSet ->
+                    val path = ruleSet.localPath
                     add(buildJsonObject {
-                        put("type", "remote")
-                        put("tag", ruleSet.tag)
                         put("format", "binary")
-                        put("url", ruleSet.httpsUrl)
-                        put("update_interval", "24h")
+                        put("tag", ruleSet.tag)
+                        if (path != null) {
+                            // 本地文件是应用下载并核对过 SHA-256 的那一份。核心不再自己访问远程地址。
+                            put("type", "local")
+                            put("path", path)
+                        } else {
+                            put("type", "remote")
+                            put("url", ruleSet.httpsUrl)
+                            put("update_interval", "24h")
+                        }
                     })
                 }
             })

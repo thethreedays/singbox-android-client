@@ -7,6 +7,8 @@ import io.github.thethreedays.singboxclient.core.EngineState
 import io.github.thethreedays.singboxclient.core.EngineStatus
 import io.github.thethreedays.singboxclient.core.LibboxMissingException
 import io.github.thethreedays.singboxclient.core.PlatformBridge
+import io.github.thethreedays.singboxclient.core.LiveConnection
+import io.github.thethreedays.singboxclient.core.TrafficSample
 import io.github.thethreedays.singboxclient.core.UrlTestResult
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,6 +33,8 @@ internal class StubBoxEngine : BoxEngine {
     private val states = MutableStateFlow(EngineState(EngineStatus.Stopped))
     override val state = states.asStateFlow()
     override val urlTestResults = MutableSharedFlow<UrlTestResult>(extraBufferCapacity = 1).asSharedFlow()
+    override val traffic = MutableStateFlow(TrafficSample())
+    override val connections = MutableStateFlow(emptyList<LiveConnection>())
 
     override suspend fun start(configJson: String): Unit = throw LibboxMissingException()
 
@@ -41,4 +45,6 @@ internal class StubBoxEngine : BoxEngine {
     }
 
     override suspend fun urlTest(outboundTag: String): Boolean = false
+
+    override suspend fun closeConnection(id: String): Boolean = false
 }

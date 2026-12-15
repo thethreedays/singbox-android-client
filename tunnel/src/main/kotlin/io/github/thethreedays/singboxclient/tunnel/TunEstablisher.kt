@@ -55,11 +55,15 @@ class TunEstablisher(
         service.stopSelf()
     }
 
-    override fun onLog(line: String) {
-        // 正式包不写核心日志。调试包也先脱敏。logcat 不是私有存储。
+    override fun onLog(line: String) = onCoreLog(level = 3, line = line)
+
+    override fun onCoreLog(level: Int, line: String) {
+        // 正式包也不写 logcat。内存里的日志环由应用接走，而且这里先脱敏。
+        val cleaned = LogRedactor.redact(line)
+        TunnelRuntime.onLog?.invoke(level, cleaned)
         val debuggable = (service.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
         if (!debuggable) return
-        Log.i(TAG, LogRedactor.redact(line))
+        Log.i(TAG, cleaned)
     }
 
     fun close() {

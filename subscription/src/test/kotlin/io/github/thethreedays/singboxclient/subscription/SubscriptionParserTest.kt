@@ -177,9 +177,33 @@ class SubscriptionParserTest {
         assertThrows(IllegalArgumentException::class.java) {
             BinaryRuleSet("geo", "https://example.com/geosite.json")
         }
-        assertThrows(IllegalArgumentException::class.java) {
-            BinaryRuleSet("geo", "https://example.com/geosite-cn.srs", outbound = "direct")
-        }
+        val direct = ConfigGenerator.generate(
+            nodes = listOf(node),
+            selectedNodeId = node.id,
+            autoSelect = false,
+            settings = UserSettings(),
+            ruleSets = listOf(
+                BinaryRuleSet(
+                    tag = "geo",
+                    httpsUrl = "https://example.com/geosite-cn.srs",
+                    outbound = "direct",
+                    localPath = "/data/user/0/hangxian/rules/geo.srs",
+                ),
+            ),
+        )
+        val directRoot = Json.parseToJsonElement(direct).jsonObject
+        val directRule = directRoot.getValue("route").jsonObject.getValue("rules").jsonArray
+            .map { it.jsonObject }
+            .first { it["rule_set"] != null }
+        assertEquals("direct", directRule.getValue("outbound").jsonPrimitive.content)
+        assertEquals("proxy", directRoot.getValue("route").jsonObject.getValue("final").jsonPrimitive.content)
+        val localSet = directRoot.getValue("route").jsonObject.getValue("rule_set").jsonArray[0].jsonObject
+        assertEquals("local", localSet.getValue("type").jsonPrimitive.content)
+        assertTrue(
+            directRoot.getValue("outbounds").jsonArray.any {
+                it.jsonObject.getValue("type").jsonPrimitive.content == "direct"
+            },
+        )
     }
 
     @Test

@@ -10,8 +10,23 @@ object CoreLimits {
      */
     const val OOM_LIMIT_BYTES: Long = 128L * 1024 * 1024
 
-    /** 核心日志环的行数。少留，是为了敏感片段即使漏进日志也不会在内存里堆太久。 */
+    /** 核心自己保留的日志行数。少留，是为了敏感片段即使漏进日志也不会在内存里堆太久。 */
     const val LOG_MAX_LINES: Int = 300
+
+    /** 正式包界面日志环。只在内存里，进程结束就没了。 */
+    const val LOG_RING_RELEASE: Int = 200
+
+    /** 调试包可以多留一些，方便排障，但仍然有上限，也不写磁盘。 */
+    const val LOG_RING_DEBUG: Int = 2_000
+
+    /** 一份 .srs 的上限。二进制规则集不该大到把移动端的堆撑满。 */
+    const val RULESET_MAX_BYTES: Int = 20 * 1024 * 1024
+
+    /** 流量和连接的采样间隔。1 秒足够看速度，又不会让界面每秒重组几十次。 */
+    const val TRAFFIC_INTERVAL_NS: Long = 1_000_000_000L
+
+    /** 连接表面板最多展示的活动连接。多出来的仍由核心管理，只是不灌进 Compose。 */
+    const val CONNECTION_LIST_CAP: Int = 200
 
     /**
      * sing-box DNS LRU 的容量。小于 1024 时核心会忽略该字段。

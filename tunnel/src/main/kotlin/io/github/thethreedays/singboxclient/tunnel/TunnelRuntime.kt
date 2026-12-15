@@ -18,4 +18,8 @@ object TunnelRuntime {
 
     @Volatile
     var activeEngine: BoxEngine? = null
+
+    /** 服务把已经脱敏的核心日志交回界面。不经过广播，广播会被别的应用听到。 */
+    @Volatile
+    var onLog: ((level: Int, line: String) -> Unit)? = null
 }

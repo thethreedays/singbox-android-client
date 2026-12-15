@@ -20,6 +20,27 @@ data class EngineCapabilities(
     val libboxLinked: Boolean,
     /** true 表示可以调用 sing-box 自己的 URLTest，而不是只做 TCP 握手。 */
     val urlTest: Boolean,
+    /** true 表示可以订阅读状态和连接事件。没有 AAR 时界面显示空面板，而不是假数据。 */
+    val traffic: Boolean = false,
+)
+
+/** 最近一个采样间隔里的速度，加上连接以来的累计字节。采样间隔见 [CoreLimits.TRAFFIC_INTERVAL_NS]。 */
+data class TrafficSample(
+    val upBytesPerSec: Long = 0,
+    val downBytesPerSec: Long = 0,
+    val upTotal: Long = 0,
+    val downTotal: Long = 0,
+)
+
+/**
+ * 一条活动连接。目的地址只在连接面板里给用户判断要关哪一条，
+ * 不进日志、通知、磁贴或小组件。
+ */
+data class LiveConnection(
+    val id: String,
+    val outbound: String,
+    val network: String,
+    val destination: String,
 )
 
 data class UrlTestResult(
@@ -36,6 +57,8 @@ interface BoxEngine {
     val capabilities: EngineCapabilities
     val state: StateFlow<EngineState>
     val urlTestResults: SharedFlow<UrlTestResult>
+    val traffic: StateFlow<TrafficSample>
+    val connections: StateFlow<List<LiveConnection>>
 
     suspend fun start(configJson: String)
 
@@ -47,6 +70,9 @@ interface BoxEngine {
      * @return false 表示这次没有交给核心（未连接或未链入），调用方应改用 TCP 探测。
      */
     suspend fun urlTest(outboundTag: String): Boolean
+
+    /** @return false 表示当前没有命令通道，界面应提示而不是假装已经断开。 */
+    suspend fun closeConnection(id: String): Boolean
 }
 
 interface EngineHost {

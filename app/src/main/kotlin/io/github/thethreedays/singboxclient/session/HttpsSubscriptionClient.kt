@@ -1,5 +1,6 @@
 package io.github.thethreedays.singboxclient.session
 
+import io.github.thethreedays.singboxclient.core.CoreLimits
 import io.github.thethreedays.singboxclient.subscription.ConditionalRequest
 import io.github.thethreedays.singboxclient.subscription.SubscriptionParseException
 import io.github.thethreedays.singboxclient.subscription.SubscriptionUrl
@@ -61,6 +62,40 @@ class HttpsSubscriptionClient {
                         etag = connection.getHeaderField("ETag"),
                         lastModified = connection.getHeaderField("Last-Modified"),
                     )
+                } finally {
+                    connection.disconnect()
+                }
+            }
+            throw SubscriptionParseException("重定向次数过多")
+        }
+
+    /** 规则集是二进制，不能按字符串读。上限单独给定，和订阅正文的上限不是同一个数。 */
+    suspend fun fetchBytes(url: String, maxBytes: Int = CoreLimits.RULESET_MAX_BYTES): ByteArray =
+        withContext(Dispatchers.IO) {
+            SubscriptionUrl.check(url)
+            var current = url
+            var redirects = 0
+            while (redirects <= MAX_REDIRECTS) {
+                val connection = (URL(current).openConnection() as? HttpsURLConnection)
+                    ?: throw SubscriptionParseException("只允许 HTTPS")
+                try {
+                    connection.instanceFollowRedirects = false
+                    connection.connectTimeout = 15_000
+                    connection.readTimeout = 20_000
+                    connection.requestMethod = "GET"
+                    connection.setRequestProperty("User-Agent", "Hangxian/0.1")
+                    val code = connection.responseCode
+                    if (code in 300..399) {
+                        val location = connection.getHeaderField("Location")
+                            ?: throw SubscriptionParseException("重定向缺少地址")
+                        val next = URL(URL(current), location).toString()
+                        SubscriptionUrl.check(next)
+                        current = next
+                        redirects += 1
+                        continue
+                    }
+                    if (code != 200) throw SubscriptionParseException("规则集服务器返回 $code")
+                    return@withContext connection.inputStream.use { readLimited(it, maxBytes) }
                 } finally {
                     connection.disconnect()
                 }

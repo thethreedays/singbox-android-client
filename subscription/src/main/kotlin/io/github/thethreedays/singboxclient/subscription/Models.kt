@@ -49,6 +49,13 @@ data class UserSettings(
     val fakeIp: Boolean = false,
     /** 两条加密 DNS 并行，谁先给出可用答案用谁。默认开启，因为两条都是 DoH，不牺牲加密。 */
     val dnsRace: Boolean = true,
+    /**
+     * 订阅后台刷新间隔，单位小时。0 表示关闭。
+     * 默认不在后台联系订阅服务器，避免用户还没选择就定期把订阅地址发出去。
+     */
+    val subscriptionUpdateHours: Int = 0,
+    /** 打开应用、查看订阅和日志前要生物识别或设备凭据。默认关闭。 */
+    val appLock: Boolean = false,
 )
 
 @Serializable
@@ -72,6 +79,26 @@ data class ProfileSnapshot(
     val settings: UserSettings = UserSettings(),
     /** 按节点 id 存的平滑延迟。不是密钥，但和配置放在同一个加密文件里，少一个明文侧写。 */
     val ewmaMs: Map<String, Double> = emptyMap(),
+    /** 用户明确添加的规则集。空列表表示全隧道，没有任何直连或拦截规则。 */
+    val ruleSets: List<StoredRuleSet> = emptyList(),
+)
+
+/**
+ * 已经交给用户确认过的规则集。文件本体在应用私有目录，这里只记元数据。
+ * [sha256Pin] 为空表示还没钉住；更新时仍会计算哈希，但对不上固定值就拒绝新文件。
+ */
+@Serializable
+data class StoredRuleSet(
+    val id: String,
+    val tag: String,
+    val title: String,
+    val httpsUrl: String,
+    val outbound: String,
+    val sha256Pin: String? = null,
+    val observedSha256: String? = null,
+    val intervalHours: Int = 24,
+    val updatedAtEpochMs: Long = 0,
+    val fileName: String? = null,
 )
 
 data class ParseResult(
@@ -88,24 +115,30 @@ data class MergeStats(
 /**
  * 只接受二进制规则集。JSON / geosite 文本要在内存里展开成巨大的域名表，
  * .srs 用 sing-box 自己的域名匹配结构，体积和匹配都更省。
- * 出站只允许 proxy 或 block，不允许 direct，避免规则把全隧道打穿。
+ *
+ * 出站可以是 proxy、block 或 direct，但 direct 必须是用户自己添加的。
+ * 默认一份都不带，所以没人确认之前流量仍然全部进 proxy。
+ * [localPath] 有值时，核心读的是已经校验过哈希的本地文件，不再自己去拉远程地址。
  */
 data class BinaryRuleSet(
     val tag: String,
     val httpsUrl: String,
     val outbound: String = "proxy",
+    val localPath: String? = null,
 ) {
     init {
         require(tag.matches(TAG)) { "规则集标签不合法" }
         require(httpsUrl.startsWith("https://")) { "规则集必须走 HTTPS" }
         require(httpsUrl.substringBefore('?').endsWith(".srs")) { "规则集必须是 .srs" }
-        require(outbound == "proxy" || outbound == "block") {
-            "规则集不能把流量送到 direct"
+        require(outbound in OUTBOUNDS) { "规则集出站只能是 proxy、direct 或 block" }
+        if (localPath != null) {
+            require(!localPath.contains("..")) { "规则集路径不合法" }
         }
     }
 
     private companion object {
         val TAG = Regex("[A-Za-z0-9_-]{1,32}")
+        val OUTBOUNDS = setOf("proxy", "direct", "block")
     }
 }
 

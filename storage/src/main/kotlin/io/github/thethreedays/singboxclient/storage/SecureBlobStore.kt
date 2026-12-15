@@ -15,6 +15,8 @@ import javax.crypto.spec.GCMParameterSpec
 object BlobNames {
     const val PROFILE = "profile.bin"
     const val ACTIVE_CONFIG = "active-config.bin"
+    /** 面板令牌。和配置分开，生成 sing-box JSON 时碰不到它。 */
+    const val PANEL = "panel.bin"
 }
 
 /**
@@ -40,6 +42,11 @@ class SecureBlobStore(context: Context) {
             target.writeBytes(encrypted)
             temporary.delete()
         }
+    }
+
+    suspend fun delete(name: String) = withContext(Dispatchers.IO) {
+        File(directory, name).delete()
+        File(directory, "$name.tmp").delete()
     }
 
     suspend fun read(name: String): ByteArray? = withContext(Dispatchers.IO) {

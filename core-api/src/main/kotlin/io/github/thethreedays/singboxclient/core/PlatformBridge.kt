@@ -28,6 +28,11 @@ interface PlatformBridge {
 
     fun onLog(line: String)
 
+    /** 带级别的核心日志。默认丢掉级别，旧实现不用改。 */
+    fun onCoreLog(level: Int, line: String) {
+        onLog(line)
+    }
+
     /** 核心要求进程退出隧道时调用。默认空实现，给还不掌握服务生命周期的测试用。 */
     fun requestStop() {}
 }

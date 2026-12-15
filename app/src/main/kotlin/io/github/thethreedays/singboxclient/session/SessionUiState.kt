@@ -26,11 +26,20 @@ data class SubscriptionRow(
     val remote: Boolean,
 )
 
+@Immutable
+data class RuleSetRow(
+    val id: String,
+    val title: String,
+    val outbound: String,
+    val detail: String,
+)
+
 data class SessionUiState(
     val busy: Boolean = false,
     val testing: Boolean = false,
     val message: String? = null,
     val libboxLinked: Boolean = false,
+    val trafficAvailable: Boolean = false,
     val status: EngineStatus = EngineStatus.Stopped,
     val statusDetail: String? = null,
     val autoSelect: Boolean = false,
@@ -38,6 +47,12 @@ data class SessionUiState(
     val recommendedName: String? = null,
     val fakeIp: Boolean = false,
     val dnsRace: Boolean = true,
+    val subscriptionUpdateHours: Int = 0,
+    val appLock: Boolean = false,
     val nodes: List<NodeRow> = emptyList(),
     val subscriptions: List<SubscriptionRow> = emptyList(),
+    val ruleSets: List<RuleSetRow> = emptyList(),
+    val panelEmail: String? = null,
+    val panelPlan: String? = null,
+    val panelUsage: String? = null,
 )
