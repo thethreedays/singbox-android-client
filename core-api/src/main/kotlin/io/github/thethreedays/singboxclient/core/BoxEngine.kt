@@ -41,6 +41,8 @@ data class LiveConnection(
     val outbound: String,
     val network: String,
     val destination: String,
+    val upTotal: Long = 0,
+    val downTotal: Long = 0,
 )
 
 data class UrlTestResult(

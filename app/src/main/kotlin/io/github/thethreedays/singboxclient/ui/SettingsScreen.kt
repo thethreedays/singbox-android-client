@@ -30,6 +30,11 @@ fun SettingsScreen(
     onDnsRace: (Boolean) -> Unit,
     onInterval: (Int) -> Unit,
     onAppLock: (Boolean) -> Unit,
+    onSecure: (Boolean) -> Unit,
+    onTheme: (String) -> Unit,
+    onLanguage: (String) -> Unit,
+    onPower: (Boolean) -> Unit,
+    onTls: (String, Boolean, Boolean) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -52,6 +57,62 @@ fun SettingsScreen(
             detail = "默认关闭。打开后域名先答成保留地址，少一次真实解析；配错路由时应用会拿着假地址往外连。",
             checked = state.fakeIp,
             onCheckedChange = onFakeIp,
+        )
+        ToggleRow(
+            title = tx("防截屏", "Block screenshots"),
+            detail = tx(
+                "默认打开。订阅、节点、日志和面板不会出现在最近任务的预览里，也不能截图。",
+                "On by default. Subscriptions, nodes, logs and the panel stay out of the recents preview and screenshots.",
+            ),
+            checked = state.secureScreen,
+            onCheckedChange = onSecure,
+        )
+        ToggleRow(
+            title = tx("省电", "Battery saver"),
+            detail = tx(
+                "系统省电或屏幕关闭时，少做延迟探测，并把后台刷新的间隔拉长。",
+                "When the system battery saver is on or the screen is off, probe less often and stretch background refresh.",
+            ),
+            checked = state.powerSaver,
+            onCheckedChange = onPower,
+        )
+        Text(tx("外观", "Appearance"), style = MaterialTheme.typography.titleMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("system" to tx("跟随系统", "System"), "light" to tx("浅色", "Light"), "dark" to tx("深色", "Dark")).forEach { (value, label) ->
+                androidx.compose.material3.FilterChip(selected = state.theme == value, onClick = { onTheme(value) }, label = { Text(label) })
+            }
+        }
+        Text(tx("语言", "Language"), style = MaterialTheme.typography.titleMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("system" to tx("跟随系统", "System"), "zh" to "简体中文", "en" to "English").forEach { (value, label) ->
+                androidx.compose.material3.FilterChip(selected = state.language == value, onClick = { onLanguage(value) }, label = { Text(label) })
+            }
+        }
+        Text(tx("TLS", "TLS"), style = MaterialTheme.typography.titleMedium)
+        Text(tx(
+            "指纹默认 chrome。ECH 默认关闭，因为打开后会用加密 DNS 查询目标域名的 HTTPS 记录。后量子密钥交换默认打开。",
+            "Fingerprint defaults to chrome. ECH is off because it asks encrypted DNS for the destination's HTTPS record. Post-quantum key exchange is on.",
+        ), style = MaterialTheme.typography.bodySmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("chrome", "firefox", "safari", "ios", "android", "off").forEach { value ->
+                androidx.compose.material3.FilterChip(
+                    selected = state.utlsFingerprint == value,
+                    onClick = { onTls(value, state.ech, state.postQuantum) },
+                    label = { Text(value) },
+                )
+            }
+        }
+        ToggleRow(
+            title = "ECH",
+            detail = tx("加密 ClientHello。会向 DoH 查询目标域名。", "Encrypts the ClientHello. Queries DoH for the destination name."),
+            checked = state.ech,
+            onCheckedChange = { onTls(state.utlsFingerprint, it, state.postQuantum) },
+        )
+        ToggleRow(
+            title = "X25519MLKEM768",
+            detail = tx("后量子密钥交换。这是 sing-box 1.13 起的默认曲线之一。", "Post-quantum key exchange. It is one of sing-box's default curves since 1.13."),
+            checked = state.postQuantum,
+            onCheckedChange = { onTls(state.utlsFingerprint, state.ech, it) },
         )
         ToggleRow(
             title = "应用锁",

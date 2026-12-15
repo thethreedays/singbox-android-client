@@ -8,6 +8,7 @@ kotlin {
 
 dependencies {
     implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.bouncycastle)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.core)
 }

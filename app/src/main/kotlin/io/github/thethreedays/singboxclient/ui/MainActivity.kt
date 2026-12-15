@@ -4,7 +4,10 @@ import android.app.Activity
 import android.os.Bundle
 import android.view.ViewGroup
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.ComposeView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.setViewTreeLifecycleOwner
@@ -35,11 +38,14 @@ class MainActivity : FragmentActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
             )
             setContent {
-                HangxianTheme {
-                    androidx.compose.runtime.LaunchedEffect(session) {
-                        session.vpnPermission.collect { vpnPermission.launch(it) }
+                val state by session.state.collectAsStateWithLifecycle()
+                HangxianTheme(state.theme) {
+                    CompositionLocalProvider(LocalLang provides resolveLang(state.language)) {
+                        androidx.compose.runtime.LaunchedEffect(session) {
+                            session.vpnPermission.collect { vpnPermission.launch(it) }
+                        }
+                        MainScreen(session)
                     }
-                    MainScreen(session)
                 }
             }
         }

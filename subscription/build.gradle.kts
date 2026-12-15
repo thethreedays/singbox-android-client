@@ -10,5 +10,6 @@ kotlin {
 dependencies {
     implementation(project(":core-api"))
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.zxing)
     testImplementation(libs.junit)
 }

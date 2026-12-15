@@ -1,5 +1,6 @@
 package io.github.thethreedays.singboxclient.ui
 
+import android.os.Build
 import android.view.WindowManager
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
@@ -65,7 +66,11 @@ fun ProtectWindow(secret: Boolean) {
     DisposableEffect(secret) {
         val window = activity.window
         if (secret) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        onDispose { window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+        if (Build.VERSION.SDK_INT >= 33) activity.setRecentsScreenshotEnabled(!secret)
+        onDispose {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            if (Build.VERSION.SDK_INT >= 33) activity.setRecentsScreenshotEnabled(true)
+        }
     }
 }
 

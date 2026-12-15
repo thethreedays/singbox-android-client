@@ -35,6 +35,7 @@ import io.github.thethreedays.singboxclient.core.TrafficSample
 import io.github.thethreedays.singboxclient.session.SessionController
 import io.github.thethreedays.singboxclient.session.SessionUiState
 import io.github.thethreedays.singboxclient.subscription.RuleSetPresets
+import io.github.thethreedays.singboxclient.ui.tx
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.sample
@@ -47,19 +48,46 @@ fun MoreScreen(
     modifier: Modifier = Modifier,
 ) {
     var page by remember { mutableStateOf("menu") }
+    var editing by remember { mutableStateOf<String?>(null) }
+    var shareId by remember { mutableStateOf<String?>(null) }
     when (page) {
         "logs" -> LogScreen(session, state.appLock, Modifier.fillMaxSize().then(modifier)) { page = "menu" }
         "rules" -> RuleSetScreen(state, session, modifier) { page = "menu" }
         "panel" -> PanelScreen(state, session, state.appLock, modifier) { page = "menu" }
+        "leak" -> LeakScreen(session, state, modifier) { page = "menu" }
+        "chain" -> ChainScreen(state, session, modifier) { page = "menu" }
+        "groups" -> GroupScreen(state, session, modifier) { page = "menu" }
+        "profiles" -> ProfileScreen(state, session, modifier) { page = "menu" }
+        "backup" -> BackupScreen(session, modifier) { page = "menu" }
+        "editor" -> NodeEditor(session, editing, modifier) { page = "menu" }
+        "share" -> shareId?.let { QrShare(session, it, modifier) { page = "menu" } }
+        "scan" -> QrScan(
+            onText = { text ->
+                session.importText(text)
+                page = "menu"
+            },
+        ) { page = "menu" }
         else -> Column(
             modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("更多", style = MaterialTheme.typography.headlineSmall)
-            Button(onClick = { page = "logs" }, modifier = Modifier.fillMaxWidth()) { Text("日志") }
-            Button(onClick = { page = "rules" }, modifier = Modifier.fillMaxWidth()) { Text("规则集") }
-            Button(onClick = { page = "panel" }, modifier = Modifier.fillMaxWidth()) { Text("机场面板") }
-            Button(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) { Text("设置") }
+            Button(onClick = { page = "logs" }, modifier = Modifier.fillMaxWidth()) { Text(tx("日志", "Logs")) }
+            Button(onClick = { page = "rules" }, modifier = Modifier.fillMaxWidth()) { Text(tx("规则集", "Rule sets")) }
+            Button(onClick = { page = "panel" }, modifier = Modifier.fillMaxWidth()) { Text(tx("机场面板", "Panel")) }
+            Button(onClick = { page = "leak" }, modifier = Modifier.fillMaxWidth()) { Text(tx("泄漏自检", "Leak check")) }
+            Button(onClick = { page = "chain" }, modifier = Modifier.fillMaxWidth()) { Text(tx("链式代理", "Chain")) }
+            Button(onClick = { page = "groups" }, modifier = Modifier.fillMaxWidth()) { Text(tx("策略组", "Groups")) }
+            Button(onClick = { page = "profiles" }, modifier = Modifier.fillMaxWidth()) { Text(tx("多配置", "Profiles")) }
+            Button(onClick = { editing = null; page = "editor" }, modifier = Modifier.fillMaxWidth()) { Text(tx("手动添加节点", "Add node")) }
+            Button(onClick = { page = "scan" }, modifier = Modifier.fillMaxWidth()) { Text(tx("扫描二维码", "Scan QR")) }
+            Button(onClick = { page = "backup" }, modifier = Modifier.fillMaxWidth()) { Text(tx("加密备份", "Encrypted backup")) }
+            Button(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) { Text(tx("设置", "Settings")) }
+            state.nodes.take(8).forEach { node ->
+                Button(onClick = { shareId = node.id; page = "share" }, modifier = Modifier.fillMaxWidth()) {
+                    Text(tx("分享 ${node.name}", "Share ${node.name}"))
+                }
+            }
         }
     }
 }
@@ -159,9 +187,9 @@ private fun RuleSetScreen(
         Button(onClick = onBack) { Text("返回") }
         state.ruleSets.forEach { item ->
             Text(item.title, style = MaterialTheme.typography.titleMedium)
-            Text("${outboundLabel(item.outbound)} · ${item.detail}")
+            Text("${outboundLabel(item.outbound, state)} · ${item.detail}")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("direct" to "直连", "proxy" to "代理", "block" to "拦截").forEach { (value, label) ->
+                ruleOutbounds(state).forEach { (value, label) ->
                     FilterChip(
                         selected = item.outbound == value,
                         onClick = { session.setRuleOutbound(item.id, value) },
@@ -174,13 +202,13 @@ private fun RuleSetScreen(
         Text("建议", style = MaterialTheme.typography.titleMedium)
         RuleSetPresets.all.forEachIndexed { index, preset ->
             Button(onClick = { session.addPreset(index) }, modifier = Modifier.fillMaxWidth()) {
-                Text("添加${preset.title}（${outboundLabel(preset.outbound)}）")
+                Text("添加${preset.title}（${outboundLabel(preset.outbound, state)}）")
             }
         }
         OutlinedTextField(url, { url = it }, label = { Text("HTTPS .srs 地址") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(pin, { pin = it }, label = { Text("SHA-256（可空，添加后会记下实际值）") }, modifier = Modifier.fillMaxWidth())
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("direct" to "直连", "proxy" to "代理", "block" to "拦截").forEach { (value, label) ->
+            ruleOutbounds(state).forEach { (value, label) ->
                 FilterChip(selected = outbound == value, onClick = { outbound = value }, label = { Text(label) })
             }
         }
@@ -240,10 +268,15 @@ private fun PanelScreen(
     }
 }
 
-private fun outboundLabel(value: String): String = when (value) {
+private fun ruleOutbounds(state: SessionUiState): List<Pair<String, String>> =
+    listOf("direct" to "直连", "proxy" to "代理", "block" to "拦截") +
+        state.groups.map { ("g-" + it.id.take(14)) to it.name }
+
+private fun outboundLabel(value: String, state: SessionUiState): String = when (value) {
     "direct" -> "直连"
     "block" -> "拦截"
-    else -> "代理"
+    "proxy" -> "代理"
+    else -> state.groups.firstOrNull { "g-" + it.id.take(14) == value }?.name ?: value
 }
 
 private fun formatRate(bytesPerSec: Long): String = "${formatBytes(bytesPerSec)}/s"

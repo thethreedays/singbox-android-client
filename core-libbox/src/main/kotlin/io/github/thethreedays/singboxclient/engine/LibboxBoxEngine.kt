@@ -234,6 +234,8 @@ internal class LibboxBoxEngine(
                     outbound = connection.outbound.ifBlank { connection.outboundType },
                     network = connection.network,
                     destination = connection.displayDestination(),
+                    upTotal = connection.uplinkTotal,
+                    downTotal = connection.downlinkTotal,
                 )
             }
             // 超过上限时丢掉最早插入的。LinkedHashMap 的插入顺序就是这个上限的淘汰顺序，O(超出条数)。

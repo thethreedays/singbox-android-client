@@ -2,37 +2,30 @@ package io.github.thethreedays.singboxclient.session
 
 import io.github.thethreedays.singboxclient.storage.BlobNames
 import io.github.thethreedays.singboxclient.storage.SecureBlobStore
-import io.github.thethreedays.singboxclient.subscription.ProfileSnapshot
+import io.github.thethreedays.singboxclient.subscription.ProfileBook
+import io.github.thethreedays.singboxclient.subscription.ProfileCodec
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.serialization.json.Json
 
 /**
- * 配置快照的读写。加密在 [SecureBlobStore]，这里只负责 JSON。
+ * 配置册的读写。加密在 [SecureBlobStore]，JSON 形状在 [ProfileCodec]。
  * Mutex 不可重入，所以更新时不要再调用 [load]，避免自己把自己锁死。
  */
 class ProfileRepository(
     private val store: SecureBlobStore,
 ) {
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-    }
     private val mutex = Mutex()
 
-    suspend fun load(): ProfileSnapshot = mutex.withLock { readUnlocked() }
+    suspend fun load(): ProfileBook = mutex.withLock { readUnlocked() }
 
-    suspend fun update(block: (ProfileSnapshot) -> ProfileSnapshot): ProfileSnapshot = mutex.withLock {
+    suspend fun update(block: (ProfileBook) -> ProfileBook): ProfileBook = mutex.withLock {
         val next = block(readUnlocked())
-        val encoded = json.encodeToString(ProfileSnapshot.serializer(), next).toByteArray(Charsets.UTF_8)
-        store.write(BlobNames.PROFILE, encoded)
+        store.write(BlobNames.PROFILE, ProfileCodec.encode(next).toByteArray(Charsets.UTF_8))
         next
     }
 
-    private suspend fun readUnlocked(): ProfileSnapshot {
-        val bytes = store.read(BlobNames.PROFILE) ?: return ProfileSnapshot()
-        return runCatching {
-            json.decodeFromString(ProfileSnapshot.serializer(), bytes.toString(Charsets.UTF_8))
-        }.getOrDefault(ProfileSnapshot())
+    private suspend fun readUnlocked(): ProfileBook {
+        val bytes = store.read(BlobNames.PROFILE) ?: return ProfileBook()
+        return runCatching { ProfileCodec.decode(bytes.toString(Charsets.UTF_8)) }.getOrDefault(ProfileBook())
     }
 }

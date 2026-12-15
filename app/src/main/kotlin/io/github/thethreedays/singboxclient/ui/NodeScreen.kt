@@ -14,6 +14,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -26,6 +27,7 @@ fun NodeScreen(
     state: SessionUiState,
     onSelect: (String) -> Unit,
     onTest: () -> Unit,
+    onEdit: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -57,6 +59,7 @@ fun NodeScreen(
                         latency = node.latencyLabel,
                         selected = node.selected,
                         onClick = { onSelect(node.id) },
+                        onEdit = { onEdit(node.id) },
                     )
                 }
             }
@@ -71,6 +74,7 @@ private fun NodeLine(
     latency: String,
     selected: Boolean,
     onClick: () -> Unit,
+    onEdit: (() -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 8.dp),
@@ -82,7 +86,8 @@ private fun NodeLine(
             Text(subtitle, style = MaterialTheme.typography.bodySmall)
         }
         if (latency.isNotEmpty()) {
-            Text(latency, style = MaterialTheme.typography.bodyMedium)
+            if (onEdit != null) TextButton(onClick = onEdit) { Text("编辑") }
+        Text(latency, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }

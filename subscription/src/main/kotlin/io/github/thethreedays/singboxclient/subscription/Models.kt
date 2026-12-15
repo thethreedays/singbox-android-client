@@ -9,8 +9,12 @@ object Protocols {
     const val SHADOWSOCKS = "shadowsocks"
     const val HYSTERIA2 = "hysteria2"
     const val TUIC = "tuic"
+    const val WIREGUARD = "wireguard"
 
-    val PROXY = setOf(VLESS, VMESS, TROJAN, SHADOWSOCKS, HYSTERIA2, TUIC)
+    val PROXY = setOf(VLESS, VMESS, TROJAN, SHADOWSOCKS, HYSTERIA2, TUIC, WIREGUARD)
+
+    /** sing-box 1.14 的 uTLS 指纹。off 表示不写 utls。 */
+    val FINGERPRINTS = setOf("chrome", "firefox", "edge", "safari", "ios", "android", "360", "qq", "random", "randomized", "off")
 }
 
 /**
@@ -36,6 +40,15 @@ data class ProxyNode(
     val tls: Boolean = false,
     /** 分享链接要求跳过证书校验。生成配置时仍然拒绝，见 [ConfigGenerator]。 */
     val insecureRequested: Boolean = false,
+    /** Reality 公钥。有它就写 reality，不再套 uTLS。 */
+    val realityPublicKey: String? = null,
+    val realityShortId: String? = null,
+    /** 单个节点自己的指纹。空则用配置里的全局选择。 */
+    val clientFingerprint: String? = null,
+    /** WireGuard 接口地址，例如 10.0.0.2/32。1.14 里它是 endpoint，不是 outbound。 */
+    val localAddress: String? = null,
+    val peerPublicKey: String? = null,
+    val preSharedKey: String? = null,
 ) {
     /** 给 sing-box 用的出站标签。取哈希前缀，日志里出现标签时看不出密码。 */
     val tag: String get() = "n-" + id.take(16)
@@ -54,8 +67,22 @@ data class UserSettings(
      * 默认不在后台联系订阅服务器，避免用户还没选择就定期把订阅地址发出去。
      */
     val subscriptionUpdateHours: Int = 0,
-    /** 打开应用、查看订阅和日志前要生物识别或设备凭据。默认关闭。 */
+    /** 打开应用、查看订阅和日志前要生物识别或设备凭据。默认关闭。新数据写在配置册上，这里只为读旧文件。 */
     val appLock: Boolean = false,
+    /**
+     * uTLS 指纹。默认 chrome，和原来写死的行为一致。
+     * off 表示不模仿浏览器。Hysteria2 / TUIC 走 QUIC，生成时不会套 uTLS。
+     */
+    val utlsFingerprint: String = "chrome",
+    /**
+     * ECH 默认关闭。打开后核心会用 DoH 去查 HTTPS 记录，查询里带有目标域名。
+     * 查询走我们自己的加密 DNS，但域名仍会交给那台 DoH。要用户自己打开。
+     */
+    val ech: Boolean = false,
+    /**
+     * 默认带上 X25519MLKEM768。这是 sing-box 1.13 起的默认曲线之一，关掉才会从列表里拿掉。
+     */
+    val postQuantum: Boolean = true,
 )
 
 @Serializable
@@ -81,6 +108,9 @@ data class ProfileSnapshot(
     val ewmaMs: Map<String, Double> = emptyMap(),
     /** 用户明确添加的规则集。空列表表示全隧道，没有任何直连或拦截规则。 */
     val ruleSets: List<StoredRuleSet> = emptyList(),
+    /** 入口在前、出口在后。少于 2 个节点时不写 detour。 */
+    val chain: List<String> = emptyList(),
+    val groups: List<PolicyGroup> = emptyList(),
 )
 
 /**
@@ -130,7 +160,7 @@ data class BinaryRuleSet(
         require(tag.matches(TAG)) { "规则集标签不合法" }
         require(httpsUrl.startsWith("https://")) { "规则集必须走 HTTPS" }
         require(httpsUrl.substringBefore('?').endsWith(".srs")) { "规则集必须是 .srs" }
-        require(outbound in OUTBOUNDS) { "规则集出站只能是 proxy、direct 或 block" }
+        require(outbound.matches(TAG)) { "规则集出站只能是 proxy、direct、block 或策略组标签" }
         if (localPath != null) {
             require(!localPath.contains("..")) { "规则集路径不合法" }
         }
@@ -138,7 +168,35 @@ data class BinaryRuleSet(
 
     private companion object {
         val TAG = Regex("[A-Za-z0-9_-]{1,32}")
-        val OUTBOUNDS = setOf("proxy", "direct", "block")
+    }
+}
+
+/**
+ * 策略组。urltest 用核心自己的探测。fallback 写成 selector，默认项由应用按顺序选第一个测通的节点。
+ * loadbalance 不写进配置：sing-box 1.14.9 没有这种出站，编一个假 type 会让核心拒绝启动。
+ */
+@Serializable
+data class PolicyGroup(
+    val id: String,
+    val name: String,
+    val kind: String,
+    val nodeIds: List<String> = emptyList(),
+    val toleranceMs: Int = 50,
+    val activeNodeId: String? = null,
+) {
+    val tag: String get() = "g-" + id.take(14)
+
+    init {
+        require(kind in KINDS) { "策略组类型不认识" }
+        require(id.matches(ID)) { "策略组 id 不合法" }
+    }
+
+    companion object {
+        const val URLTEST = "urltest"
+        const val FALLBACK = "fallback"
+        const val LOAD_BALANCE = "loadbalance"
+        val KINDS = setOf(URLTEST, FALLBACK, LOAD_BALANCE)
+        private val ID = Regex("[0-9a-f]{8,32}")
     }
 }
 

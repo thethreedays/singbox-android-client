@@ -27,26 +27,24 @@ internal class NodeFactory(
         congestion: String? = null,
         tls: Boolean = false,
         insecureRequested: Boolean = false,
+        realityPublicKey: String? = null,
+        realityShortId: String? = null,
+        clientFingerprint: String? = null,
+        localAddress: String? = null,
+        peerPublicKey: String? = null,
+        preSharedKey: String? = null,
     ): ProxyNode? {
         if (protocol !in Protocols.PROXY) return null
         val normalizedServer = normalizeServer(server) ?: return null
         if (port !in 1..65535) return null
         if (secret.isBlank()) return null
-        val id = fingerprint(
-            protocol,
-            normalizedServer,
-            port,
-            secret,
-            method,
-            network,
-            path,
-            host,
-            sni,
-            alpn,
-            flow,
-            congestion,
-            tls,
-        )
+        // 新字段为空时不参与哈希，这样旧节点的 id 不变，延迟记录还能对上。
+        val extra = listOf(realityPublicKey, realityShortId, clientFingerprint, localAddress, peerPublicKey, preSharedKey)
+        val id = if (extra.all { it.isNullOrBlank() }) {
+            fingerprint(protocol, normalizedServer, port, secret, method, network, path, host, sni, alpn, flow, congestion, tls)
+        } else {
+            fingerprint(protocol, normalizedServer, port, secret, method, network, path, host, sni, alpn, flow, congestion, tls, *extra.toTypedArray())
+        }
         val display = name.trim().ifBlank { "$protocol $normalizedServer $port" }
         return ProxyNode(
             id = id,
@@ -65,6 +63,12 @@ internal class NodeFactory(
             congestion = congestion.blankToNull(),
             tls = tls,
             insecureRequested = insecureRequested,
+            realityPublicKey = realityPublicKey.blankToNull(),
+            realityShortId = realityShortId.blankToNull(),
+            clientFingerprint = clientFingerprint.blankToNull(),
+            localAddress = localAddress.blankToNull(),
+            peerPublicKey = peerPublicKey.blankToNull(),
+            preSharedKey = preSharedKey.blankToNull(),
         )
     }
 

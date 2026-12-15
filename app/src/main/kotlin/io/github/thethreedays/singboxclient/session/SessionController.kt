@@ -12,7 +12,9 @@ import io.github.thethreedays.singboxclient.core.HysteresisSelector
 import io.github.thethreedays.singboxclient.core.LatencyRunner
 import io.github.thethreedays.singboxclient.core.LiveConnection
 import io.github.thethreedays.singboxclient.core.LogLevel
+import io.github.thethreedays.singboxclient.core.PowerPolicy
 import io.github.thethreedays.singboxclient.core.RuleSetCheck
+import io.github.thethreedays.singboxclient.core.TrafficLedger
 import io.github.thethreedays.singboxclient.core.RuleSetVerdict
 import io.github.thethreedays.singboxclient.core.TrafficSample
 import io.github.thethreedays.singboxclient.panel.PanelParseException
@@ -21,8 +23,14 @@ import io.github.thethreedays.singboxclient.storage.SecureBlobStore
 import io.github.thethreedays.singboxclient.subscription.BinaryRuleSet
 import io.github.thethreedays.singboxclient.subscription.ConfigCache
 import io.github.thethreedays.singboxclient.subscription.ConfigGenerator
+import io.github.thethreedays.singboxclient.subscription.ManualNode
+import io.github.thethreedays.singboxclient.subscription.NodeDraft
+import io.github.thethreedays.singboxclient.subscription.PolicyGroup
+import io.github.thethreedays.singboxclient.subscription.ProfileBook
 import io.github.thethreedays.singboxclient.subscription.ProfileEditor
 import io.github.thethreedays.singboxclient.subscription.ProfileSnapshot
+import io.github.thethreedays.singboxclient.subscription.ShareLinkEncoder
+import io.github.thethreedays.singboxclient.subscription.StoredProfile
 import io.github.thethreedays.singboxclient.subscription.ProxyNode
 import io.github.thethreedays.singboxclient.subscription.RefreshPolicy
 import io.github.thethreedays.singboxclient.subscription.RuleSetPresets
@@ -70,9 +78,10 @@ class SessionController(
     private val panelHttp: PanelHttp,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val runner = LatencyRunner<ProxyNode>()
     private val configCache = ConfigCache()
-    private var snapshot = ProfileSnapshot()
+    private var book = ProfileBook()
+    private val snapshot: ProfileSnapshot get() = book.active
+    private val trafficHistory = TrafficHistory(store)
     private var failed = emptySet<String>()
     private var testJob: Job? = null
     private var panel: StoredPanel? = null
@@ -93,16 +102,20 @@ class SessionController(
     val vpnPermission: SharedFlow<Intent> = vpnRequests.asSharedFlow()
 
     val logHub: LogHub get() = logs
+    val trafficDays get() = trafficHistory.recent
+    private val leakState = MutableStateFlow<String?>(null)
+    val leakReport: StateFlow<String?> = leakState
 
     init {
         scope.launch {
-            snapshot = withContext(Dispatchers.IO) { repository.load() }
+            book = withContext(Dispatchers.IO) { repository.load() }
             panel = withContext(Dispatchers.IO) { panelRepository.load() }
             rememberSecrets()
             states.update { it.copy(busy = false) }
             publish()
             syncSchedule()
             if (!ready.isCompleted) ready.complete(Unit)
+            launch { trafficHistory.warm() }
             panel?.let { stored ->
                 launch {
                     try {
@@ -195,6 +208,10 @@ class SessionController(
                     ewmaMs = current.ewmaMs.filterKeys { it in stillUsed },
                     selectedNodeId = current.selectedNodeId?.takeIf { it in stillUsed },
                     recommendedNodeId = current.recommendedNodeId?.takeIf { it in stillUsed },
+                    chain = current.chain.filter { it in stillUsed },
+                    groups = current.groups.map { group ->
+                        group.copy(nodeIds = group.nodeIds.filter { it in stillUsed }, activeNodeId = group.activeNodeId?.takeIf { it in stillUsed })
+                    },
                 )
             }
         }
@@ -265,13 +282,14 @@ class SessionController(
         testJob?.cancel()
         testJob = scope.launch {
             states.update { it.copy(testing = true) }
+            val probe = LatencyRunner<ProxyNode>(maxConcurrency = PowerPolicy.latencyConcurrency(book.powerSaver, powerSaveMode()))
             val core = TunnelRuntime.activeEngine?.takeIf {
                 it.capabilities.urlTest && it.state.value.status == EngineStatus.Started
             }
             val ewma = snapshot.ewmaMs.toMutableMap()
             val failedNow = failed.toMutableSet()
             try {
-                runner.probe(nodes) { node ->
+                probe.probe(nodes) { node ->
                     if (core != null) {
                         try {
                             coreUrlTest(core, node)
@@ -298,7 +316,16 @@ class SessionController(
                 }
                 // 一批测完再做迟滞。中途样本不齐，提前切换推荐节点会抖动。
                 val recommended = HysteresisSelector.choose(snapshot.recommendedNodeId, ewma)
-                mutate { it.copy(ewmaMs = ewma.toMap(), recommendedNodeId = recommended) }
+                mutate { current ->
+                    current.copy(
+                        ewmaMs = ewma.toMap(),
+                        recommendedNodeId = recommended,
+                        groups = current.groups.map { group ->
+                            if (group.kind != PolicyGroup.FALLBACK) group
+                            else group.copy(activeNodeId = group.nodeIds.firstOrNull { it !in failedNow } ?: group.activeNodeId)
+                        },
+                    )
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } finally {
@@ -316,9 +343,222 @@ class SessionController(
         }
     }
 
-    fun setAppLock(enabled: Boolean) {
+    fun setAppLock(enabled: Boolean) = updateBook { it.copy(appLock = enabled) }
+
+    fun setSecureScreen(enabled: Boolean) = updateBook { it.copy(secureScreen = enabled) }
+
+    fun setTheme(mode: String) {
+        if (mode !in setOf("system", "light", "dark")) return
+        updateBook { it.copy(theme = mode) }
+    }
+
+    fun setLanguage(mode: String) {
+        if (mode !in setOf("system", "zh", "en")) return
+        updateBook { it.copy(language = mode) }
+    }
+
+    fun setPowerSaver(enabled: Boolean) = updateBook { it.copy(powerSaver = enabled) }
+
+    fun setTls(fingerprint: String, ech: Boolean, postQuantum: Boolean) {
+        if (fingerprint !in io.github.thethreedays.singboxclient.subscription.Protocols.FINGERPRINTS) return
         scope.launch {
-            mutate { it.copy(settings = it.settings.copy(appLock = enabled)) }
+            mutate { it.copy(settings = it.settings.copy(utlsFingerprint = fingerprint, ech = ech, postQuantum = postQuantum)) }
+        }
+    }
+
+    fun setLeakEndpoints(exitUrl: String, stunHost: String, stunPort: Int) {
+        if (!io.github.thethreedays.singboxclient.core.LeakCheck.exitUrlAllowed(exitUrl)) {
+            message("出口检测只接受 HTTPS，并且不能带账号")
+            return
+        }
+        if (stunHost.isBlank() || stunPort !in 1..65535) {
+            message("STUN 地址不对")
+            return
+        }
+        updateBook { it.copy(leakExitUrl = exitUrl.trim(), leakStunHost = stunHost.trim(), leakStunPort = stunPort) }
+    }
+
+    fun setChain(ids: List<String>) {
+        scope.launch { mutate { current -> current.copy(chain = ids.distinct().filter { id -> current.nodes.any { it.id == id } }) } }
+    }
+
+    fun saveGroup(group: PolicyGroup) {
+        scope.launch {
+            mutate { current ->
+                current.copy(groups = current.groups.filter { it.id != group.id } + group)
+            }
+        }
+    }
+
+    fun removeGroup(id: String) {
+        scope.launch { mutate { current -> current.copy(groups = current.groups.filter { it.id != id }) } }
+    }
+
+    fun saveManual(draft: NodeDraft, replacing: String?) {
+        val node = try {
+            ManualNode.build(draft)
+        } catch (error: Exception) {
+            message(safeMessage(error))
+            return
+        }
+        scope.launch {
+            mutate { current ->
+                val nodes = current.nodes.filter { it.id != replacing && it.id != node.id } + node
+                val localId = ProfileEditor.LOCAL_SUBSCRIPTION_ID
+                val subscriptions = current.subscriptions.map { sub ->
+                    if (replacing == null || sub.id == localId) sub
+                    else sub.copy(nodeIds = sub.nodeIds.filter { it != replacing })
+                }.toMutableList()
+                val index = subscriptions.indexOfFirst { it.id == localId }
+                val ids = buildList {
+                    if (index >= 0) addAll(subscriptions[index].nodeIds.filter { it != replacing })
+                    add(node.id)
+                }.distinct()
+                if (index >= 0) subscriptions[index] = subscriptions[index].copy(nodeIds = ids)
+                else subscriptions += io.github.thethreedays.singboxclient.subscription.StoredSubscription(localId, "手动", nodeIds = ids)
+                current.copy(
+                    nodes = nodes,
+                    subscriptions = subscriptions,
+                    chain = current.chain.map { if (it == replacing) node.id else it }.distinct(),
+                    groups = current.groups.map { group ->
+                        group.copy(
+                            nodeIds = group.nodeIds.map { if (it == replacing) node.id else it }.distinct(),
+                            activeNodeId = if (group.activeNodeId == replacing) node.id else group.activeNodeId,
+                        )
+                    },
+                )
+            }
+            message("已保存节点")
+        }
+    }
+
+    fun draft(id: String): NodeDraft? {
+        val node = snapshot.nodes.firstOrNull { it.id == id } ?: return null
+        val tuicPassword = if (node.protocol == io.github.thethreedays.singboxclient.subscription.Protocols.TUIC) {
+            node.secret.substringAfter(':', "")
+        } else {
+            ""
+        }
+        val secret = if (node.protocol == io.github.thethreedays.singboxclient.subscription.Protocols.TUIC) {
+            node.secret.substringBefore(':')
+        } else {
+            node.secret
+        }
+        return NodeDraft(
+            name = node.name,
+            protocol = node.protocol,
+            server = node.server,
+            port = node.port.toString(),
+            secret = secret,
+            password = tuicPassword,
+            method = node.method.orEmpty(),
+            network = node.network.orEmpty(),
+            path = node.path.orEmpty(),
+            host = node.host.orEmpty(),
+            sni = node.sni.orEmpty(),
+            alpn = node.alpn.orEmpty(),
+            flow = node.flow.orEmpty(),
+            congestion = node.congestion.orEmpty(),
+            tls = node.tls,
+            reality = node.realityPublicKey != null,
+            realityPublicKey = node.realityPublicKey.orEmpty(),
+            realityShortId = node.realityShortId.orEmpty(),
+            clientFingerprint = node.clientFingerprint.orEmpty(),
+            localAddress = node.localAddress.orEmpty(),
+            peerPublicKey = node.peerPublicKey.orEmpty(),
+            preSharedKey = node.preSharedKey.orEmpty(),
+        )
+    }
+
+    fun shareLink(id: String): String? = snapshot.nodes.firstOrNull { it.id == id }?.let(ShareLinkEncoder::encode)
+
+    fun exportBackup(password: CharArray): ByteArray {
+        val plain = io.github.thethreedays.singboxclient.subscription.ProfileCodec.encode(book).toByteArray()
+        return io.github.thethreedays.singboxclient.core.BackupCrypto.encrypt(password, plain)
+    }
+
+    fun importBackupFile(password: String, file: ByteArray) {
+        scope.launch {
+            try {
+                importBackup(password.toCharArray(), file)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                message(error.message ?: "备份无法使用")
+            }
+        }
+    }
+
+    suspend fun importBackup(password: CharArray, file: ByteArray) {
+        val plain = io.github.thethreedays.singboxclient.core.BackupCrypto.decrypt(password, file)
+        val restored = io.github.thethreedays.singboxclient.subscription.ProfileCodec.decode(plain.toString(Charsets.UTF_8))
+        plain.fill(0)
+        book = withContext(Dispatchers.IO) { repository.update { restored } }
+        publish()
+        syncSchedule()
+        message("已恢复配置。规则集文件需要重新下载，面板登录不在备份里")
+    }
+
+    fun checkLeaks() {
+        if (TunnelRuntime.state.value.status != EngineStatus.Started) {
+            message("请先连接再检测。没连接时测到的是本机地址")
+            return
+        }
+        scope.launch {
+            states.update { it.copy(busy = true) }
+            try {
+                val report = LeakProbe(appContext).run(book.leakExitUrl, book.leakStunHost, book.leakStunPort)
+                leakState.value = "出口 ${report.exit}\nDNS：${report.dns.summary}\nIPv6：${report.ipv6.summary}\nSTUN：${report.stun.summary}"
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                message(safeMessage(error))
+            } finally {
+                states.update { it.copy(busy = false) }
+            }
+        }
+    }
+
+    fun addProfile(name: String) {
+        val trimmed = name.trim().ifBlank { "配置" }.take(32)
+        scope.launch {
+            book = withContext(Dispatchers.IO) {
+                repository.update { current ->
+                    val id = java.util.UUID.randomUUID().toString().replace("-", "").take(16)
+                    current.copy(profiles = current.profiles + StoredProfile(id, trimmed, ProfileSnapshot()))
+                }
+            }
+            publish()
+        }
+    }
+
+    fun switchProfile(id: String) {
+        if (book.profiles.none { it.id == id } || id == book.activeId) return
+        if (TunnelRuntime.state.value.status == EngineStatus.Started || TunnelRuntime.state.value.status == EngineStatus.Starting) {
+            disconnect()
+        }
+        scope.launch {
+            book = withContext(Dispatchers.IO) { repository.update { it.copy(activeId = id) } }
+            publish()
+            syncSchedule()
+            message("已切换配置。如果隧道刚才开着，需要重新连接")
+        }
+    }
+
+    fun deleteProfile(id: String) {
+        if (book.profiles.size <= 1) {
+            message("至少留下一份配置")
+            return
+        }
+        scope.launch {
+            book = withContext(Dispatchers.IO) {
+                repository.update { current ->
+                    val left = current.profiles.filter { it.id != id }
+                    val active = if (current.activeId == id) left.first().id else current.activeId
+                    current.copy(profiles = left, activeId = active)
+                }
+            }
+            publish()
         }
     }
 
@@ -360,7 +600,8 @@ class SessionController(
     }
 
     fun setRuleOutbound(id: String, outbound: String) {
-        if (outbound !in setOf("proxy", "direct", "block")) return
+        val allowed = setOf("proxy", "direct", "block") + snapshot.groups.map { it.tag }
+        if (outbound !in allowed) return
         scope.launch {
             mutate { current ->
                 current.copy(
@@ -425,6 +666,22 @@ class SessionController(
 
     suspend fun runMaintenance() {
         ready.await()
+        val manager = appContext.getSystemService(android.os.PowerManager::class.java)
+        val hours = snapshot.settings.subscriptionUpdateHours
+        val gateHours = if (hours > 0) hours else snapshot.ruleSets.map { it.intervalHours }.filter { it > 0 }.minOrNull() ?: 0
+        if (book.powerSaver && gateHours > 0 && manager != null &&
+            (manager.isPowerSaveMode || !manager.isInteractive) &&
+            !PowerPolicy.shouldRefresh(
+                featureEnabled = true,
+                powerSaveMode = manager.isPowerSaveMode,
+                screenOn = manager.isInteractive,
+                intervalHours = gateHours,
+                elapsedMs = System.currentTimeMillis() - MaintenanceClock.read(appContext),
+            )
+        ) {
+            logs.post(LogLevel.INFO, "刷新", "省电，这一轮不访问网络")
+            return
+        }
         if (RefreshPolicy.subscriptionsDue(snapshot.settings.subscriptionUpdateHours)) {
             for (item in snapshot.subscriptions.toList()) {
                 val url = item.url ?: continue
@@ -464,6 +721,7 @@ class SessionController(
                 logs.post(LogLevel.WARN, "规则", safeMessage(error))
             }
         }
+        MaintenanceClock.mark(appContext)
     }
 
     private suspend fun installRuleSet(
@@ -555,18 +813,39 @@ class SessionController(
     }
 
     private suspend fun mutate(block: (ProfileSnapshot) -> ProfileSnapshot) {
-        snapshot = withContext(Dispatchers.IO) { repository.update(block) }
+        book = withContext(Dispatchers.IO) { repository.update { current -> current.withActive(block(current.active)) } }
         publish()
+    }
+
+    private fun updateBook(block: (ProfileBook) -> ProfileBook) {
+        scope.launch {
+            book = withContext(Dispatchers.IO) { repository.update(block) }
+            publish()
+        }
+    }
+
+    private fun powerSaveMode(): Boolean {
+        val manager = appContext.getSystemService(android.os.PowerManager::class.java)
+        return manager?.isPowerSaveMode == true
+    }
+
+    private fun screenOn(): Boolean {
+        val manager = appContext.getSystemService(android.os.PowerManager::class.java)
+        return manager?.isInteractive != false
     }
 
     private fun buildConfig(): String {
         val installed = installedRuleSets()
+        val interval = PowerPolicy.urltestInterval(book.powerSaver, powerSaveMode())
         val key = ConfigGenerator.cacheKey(
             nodes = snapshot.nodes,
             selectedNodeId = snapshot.selectedNodeId,
             autoSelect = snapshot.autoSelect,
             settings = snapshot.settings,
             ruleSets = installed,
+            groups = snapshot.groups,
+            chain = snapshot.chain,
+            probeInterval = interval,
         )
         return configCache.getOrBuild(key) {
             ConfigGenerator.generate(
@@ -575,6 +854,9 @@ class SessionController(
                 autoSelect = snapshot.autoSelect,
                 settings = snapshot.settings,
                 ruleSets = installed,
+                groups = snapshot.groups,
+                chain = snapshot.chain,
+                probeInterval = interval,
             )
         }
     }
@@ -600,7 +882,21 @@ class SessionController(
         }
         engineJob = scope.launch {
             launch { engine.traffic.collect { trafficState.value = it } }
-            launch { engine.connections.collect { connectionState.value = it } }
+            launch {
+                var previous = emptyMap<String, TrafficLedger.Counter>()
+                engine.connections.collect { list ->
+                    connectionState.value = list
+                    val current = LinkedHashMap<String, TrafficLedger.Counter>()
+                    for (connection in list) {
+                        val nodeId = snapshot.nodes.firstOrNull { it.tag == connection.outbound }?.id ?: "other"
+                        val soFar = current[nodeId] ?: TrafficLedger.Counter()
+                        current[nodeId] = TrafficLedger.Counter(soFar.up + connection.upTotal, soFar.down + connection.downTotal)
+                    }
+                    val delta = TrafficLedger.diff(previous, current)
+                    previous = current
+                    if (delta.isNotEmpty()) trafficHistory.record(delta)
+                }
+            }
         }
     }
 
@@ -678,7 +974,20 @@ class SessionController(
             fakeIp = snapshot.settings.fakeIp,
             dnsRace = snapshot.settings.dnsRace,
             subscriptionUpdateHours = snapshot.settings.subscriptionUpdateHours,
-            appLock = snapshot.settings.appLock,
+            appLock = book.appLock,
+            secureScreen = book.secureScreen,
+            theme = book.theme,
+            language = book.language,
+            powerSaver = book.powerSaver,
+            utlsFingerprint = snapshot.settings.utlsFingerprint,
+            ech = snapshot.settings.ech,
+            postQuantum = snapshot.settings.postQuantum,
+            leakExitUrl = book.leakExitUrl,
+            leakStunHost = book.leakStunHost,
+            leakStunPort = book.leakStunPort,
+            profiles = book.profiles.map { ProfileRow(it.id, it.name, it.id == book.activeId) },
+            chain = snapshot.chain,
+            groups = snapshot.groups.map { GroupRow(it.id, it.name, it.kind, it.nodeIds.size) },
             nodes = snapshot.nodes.map { node ->
                 NodeRow(
                     id = node.id,
@@ -722,6 +1031,7 @@ class SessionController(
 
     private fun safeMessage(error: Throwable): String = when (error) {
         is SubscriptionParseException -> error.message ?: "订阅无法使用"
+        is io.github.thethreedays.singboxclient.core.BackupCrypto.Rejected -> error.message ?: "备份无法使用"
         is PanelParseException -> error.message ?: "面板无法使用"
         is SubscriptionTooLargeException -> "订阅太大，已拒绝"
         is UnknownHostException -> "域名无法解析"

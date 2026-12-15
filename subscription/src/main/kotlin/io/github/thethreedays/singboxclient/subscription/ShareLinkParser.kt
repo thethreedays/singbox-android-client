@@ -73,6 +73,9 @@ internal object ShareLinkParser {
             flow = query["flow"],
             tls = tls,
             insecureRequested = flag(query["insecure"] ?: query["allowInsecure"]),
+            realityPublicKey = query["pbk"],
+            realityShortId = query["sid"],
+            clientFingerprint = query["fp"],
         )
     }
 

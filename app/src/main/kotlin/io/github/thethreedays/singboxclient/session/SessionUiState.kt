@@ -34,6 +34,18 @@ data class RuleSetRow(
     val detail: String,
 )
 
+@Immutable
+data class ProfileRow(val id: String, val name: String, val active: Boolean)
+
+@Immutable
+data class GroupRow(val id: String, val name: String, val kind: String, val members: Int)
+
+@Immutable
+data class DayTraffic(val day: Long, val up: Long, val down: Long, val nodes: List<NodeTraffic>)
+
+@Immutable
+data class NodeTraffic(val nodeId: String, val name: String, val up: Long, val down: Long)
+
 data class SessionUiState(
     val busy: Boolean = false,
     val testing: Boolean = false,
@@ -49,6 +61,19 @@ data class SessionUiState(
     val dnsRace: Boolean = true,
     val subscriptionUpdateHours: Int = 0,
     val appLock: Boolean = false,
+    val secureScreen: Boolean = true,
+    val theme: String = "system",
+    val language: String = "system",
+    val powerSaver: Boolean = true,
+    val utlsFingerprint: String = "chrome",
+    val ech: Boolean = false,
+    val postQuantum: Boolean = true,
+    val leakExitUrl: String = "https://1.1.1.1/cdn-cgi/trace",
+    val leakStunHost: String = "stun.cloudflare.com",
+    val leakStunPort: Int = 3478,
+    val profiles: List<ProfileRow> = emptyList(),
+    val chain: List<String> = emptyList(),
+    val groups: List<GroupRow> = emptyList(),
     val nodes: List<NodeRow> = emptyList(),
     val subscriptions: List<SubscriptionRow> = emptyList(),
     val ruleSets: List<RuleSetRow> = emptyList(),

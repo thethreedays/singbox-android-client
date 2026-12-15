@@ -25,6 +25,9 @@ object ConfigGenerator {
         autoSelect: Boolean,
         settings: UserSettings,
         ruleSets: List<BinaryRuleSet> = emptyList(),
+        groups: List<PolicyGroup> = emptyList(),
+        chain: List<String> = emptyList(),
+        probeInterval: String = "3m",
     ): String {
         val digest = MessageDigest.getInstance("SHA-256")
         fun add(value: String) {
@@ -36,12 +39,24 @@ object ConfigGenerator {
         add(autoSelect.toString())
         add(settings.fakeIp.toString())
         add(settings.dnsRace.toString())
+        add(settings.utlsFingerprint)
+        add(settings.ech.toString())
+        add(settings.postQuantum.toString())
+        add(probeInterval)
         ruleSets.forEach {
             add(it.tag)
             add(it.httpsUrl)
             add(it.outbound)
             add(it.localPath.orEmpty())
         }
+        groups.forEach {
+            add(it.id)
+            add(it.kind)
+            add(it.nodeIds.joinToString(","))
+            add(it.activeNodeId.orEmpty())
+            add(it.toleranceMs.toString())
+        }
+        chain.forEach { add(it) }
         return digest.digest().toHex()
     }
 
@@ -51,10 +66,21 @@ object ConfigGenerator {
         autoSelect: Boolean,
         settings: UserSettings,
         ruleSets: List<BinaryRuleSet> = emptyList(),
+        groups: List<PolicyGroup> = emptyList(),
+        chain: List<String> = emptyList(),
+        probeInterval: String = "3m",
     ): String {
         require(nodes.isNotEmpty()) { "没有节点，不能生成配置" }
+        val detours = ChainPlan.detourByTag(nodes, chain)
+        val exitTag = ChainPlan.exitId(chain, nodes)?.let { id -> nodes.firstOrNull { it.id == id }?.tag }
+        val hasProxyOutbound = nodes.any { it.protocol != Protocols.WIREGUARD }
         val selected = nodes.firstOrNull { it.id == selectedNodeId }?.tag
-        val defaultTag = if (autoSelect || selected == null) "auto" else selected
+        val defaultTag = when {
+            exitTag != null -> exitTag
+            (autoSelect || selected == null) && hasProxyOutbound -> "auto"
+            selected != null -> selected
+            else -> nodes.first().tag
+        }
         val root = buildJsonObject {
             put("log", buildJsonObject {
                 // warn 而不是 debug：核心的 debug 日志会带上拨号目标，没有排障开关之前不打开。
@@ -63,7 +89,9 @@ object ConfigGenerator {
             })
             put("dns", dns(settings))
             put("inbounds", buildJsonArray { add(tunInbound()) })
-            put("outbounds", outbounds(nodes, defaultTag, ruleSets.any { it.outbound == "direct" }))
+            put("outbounds", outbounds(nodes, groups, defaultTag, ruleSets.any { it.outbound == "direct" }, detours, settings, probeInterval))
+            val endpointList = endpoints(nodes, detours)
+            if (endpointList.isNotEmpty()) put("endpoints", endpointList)
             put("route", route(ruleSets))
             if (ruleSets.any { it.localPath == null }) {
                 // 没有远程规则集时不落 cache.db。有 .srs 时才记住下载结果，避免每次启动都重新拉。
@@ -182,27 +210,34 @@ object ConfigGenerator {
         put("action", "respond")
     }
 
-    private fun outbounds(nodes: List<ProxyNode>, defaultTag: String, ruleSetsUsesDirect: Boolean): JsonArray = buildJsonArray {
+    private fun outbounds(
+        nodes: List<ProxyNode>,
+        groups: List<PolicyGroup>,
+        defaultTag: String,
+        ruleSetsUsesDirect: Boolean,
+        detours: Map<String, String>,
+        settings: UserSettings,
+        probeInterval: String,
+    ): JsonArray = buildJsonArray {
+        val proxies = nodes.filter { it.protocol != Protocols.WIREGUARD }
+        val usableGroups = groups.filter { it.kind != PolicyGroup.LOAD_BALANCE && it.nodeIds.isNotEmpty() }
         add(buildJsonObject {
             put("type", "selector")
             put("tag", "proxy")
             put("outbounds", buildJsonArray {
-                add("auto")
+                if (proxies.isNotEmpty()) add("auto")
                 nodes.forEach { add(it.tag) }
+                usableGroups.forEach { add(it.tag) }
             })
             put("default", defaultTag)
         })
-        add(buildJsonObject {
-            put("type", "urltest")
-            put("tag", "auto")
-            put("outbounds", buildJsonArray { nodes.forEach { add(it.tag) } })
-            // 核心自己的 URLTest。tolerance 就是迟滞：新节点必须快过这个差值才切换，避免来回抖动。
-            put("url", "https://www.gstatic.com/generate_204")
-            put("interval", "3m")
-            put("tolerance", CoreLimits.URLTEST_TOLERANCE_MS)
-            put("idle_timeout", "30m")
-        })
-        nodes.forEach { add(outbound(it)) }
+        if (proxies.isNotEmpty()) {
+            add(urltest("auto", proxies.map { it.tag }, CoreLimits.URLTEST_TOLERANCE_MS, probeInterval))
+        }
+        groups.forEach { group ->
+            groupOutbound(group, nodes, probeInterval)?.let { add(it) }
+        }
+        proxies.forEach { add(outbound(it, detours[it.tag], settings)) }
         add(buildJsonObject {
             put("type", "block")
             put("tag", "block")
@@ -216,11 +251,71 @@ object ConfigGenerator {
         }
     }
 
-    private fun outbound(node: ProxyNode): JsonObject = buildJsonObject {
+    private fun urltest(tag: String, members: List<String>, tolerance: Int, interval: String): JsonObject = buildJsonObject {
+        put("type", "urltest")
+        put("tag", tag)
+        put("outbounds", buildJsonArray { members.forEach { add(it) } })
+        // 核心自己的 URLTest。tolerance 就是迟滞：新节点必须快过这个差值才切换，避免来回抖动。
+        put("url", "https://www.gstatic.com/generate_204")
+        put("interval", interval)
+        put("tolerance", tolerance)
+        put("idle_timeout", "30m")
+    }
+
+    private fun groupOutbound(group: PolicyGroup, nodes: List<ProxyNode>, interval: String): JsonObject? {
+        val members = group.nodeIds.mapNotNull { id -> nodes.firstOrNull { it.id == id } }
+        if (members.isEmpty()) return null
+        return when (group.kind) {
+            PolicyGroup.URLTEST -> {
+                val tags = members.filter { it.protocol != Protocols.WIREGUARD }.map { it.tag }
+                if (tags.isEmpty()) null else urltest(group.tag, tags, group.toleranceMs, interval)
+            }
+            PolicyGroup.FALLBACK -> {
+                // 1.14 没有 fallback 出站。用 selector 保持用户给的顺序，default 是测通的第一个。
+                val active = members.firstOrNull { it.id == group.activeNodeId } ?: members.first()
+                buildJsonObject {
+                    put("type", "selector")
+                    put("tag", group.tag)
+                    put("outbounds", buildJsonArray { members.forEach { add(it.tag) } })
+                    put("default", active.tag)
+                }
+            }
+            else -> null
+        }
+    }
+
+    private fun endpoints(nodes: List<ProxyNode>, detours: Map<String, String>): JsonArray = buildJsonArray {
+        nodes.filter { it.protocol == Protocols.WIREGUARD }.forEach { node ->
+            add(buildJsonObject {
+                put("type", "wireguard")
+                put("tag", node.tag)
+                // 不打开 system。系统接口要 root，普通应用用用户态 WireGuard。
+                put("system", false)
+                put("address", buildJsonArray { add(node.localAddress ?: "10.0.0.2/32") })
+                put("private_key", node.secret)
+                put("peers", buildJsonArray {
+                    add(buildJsonObject {
+                        put("address", node.server)
+                        put("port", node.port)
+                        put("public_key", node.peerPublicKey.orEmpty())
+                        node.preSharedKey?.let { put("pre_shared_key", it) }
+                        put("allowed_ips", buildJsonArray {
+                            add("0.0.0.0/0")
+                            add("::/0")
+                        })
+                    })
+                })
+                detours[node.tag]?.let { put("detour", it) }
+            })
+        }
+    }
+
+    private fun outbound(node: ProxyNode, detour: String?, settings: UserSettings): JsonObject = buildJsonObject {
         put("type", node.protocol)
         put("tag", node.tag)
         put("server", node.server)
         put("server_port", node.port)
+        detour?.let { put("detour", it) }
         when (node.protocol) {
             Protocols.SHADOWSOCKS -> {
                 put("method", node.method ?: "aes-256-gcm")
@@ -243,12 +338,12 @@ object ConfigGenerator {
             }
         }
         if (node.tls || node.protocol == Protocols.TROJAN || node.protocol == Protocols.HYSTERIA2 || node.protocol == Protocols.TUIC) {
-            put("tls", tls(node))
+            put("tls", tls(node, settings))
         }
         transport(node)?.let { put("transport", it) }
     }
 
-    private fun tls(node: ProxyNode): JsonObject = buildJsonObject {
+    private fun tls(node: ProxyNode, settings: UserSettings): JsonObject = buildJsonObject {
         put("enabled", true)
         // 分享链接里的 insecure=1 一律丢掉。跳过证书校验等于允许中间人读代理里的流量。
         put("insecure", false)
@@ -258,12 +353,31 @@ object ConfigGenerator {
                 alpn.split(',').map { it.trim() }.filter { it.isNotEmpty() }.forEach { add(it) }
             })
         }
-        // uTLS 只用于基于 TCP 的 TLS。Hysteria2 / TUIC 走 QUIC，套上 uTLS 没有意义，也可能被核心拒绝。
-        if (node.protocol != Protocols.HYSTERIA2 && node.protocol != Protocols.TUIC) {
-            put("utls", buildJsonObject {
+        put("curve_preferences", buildJsonArray {
+            if (settings.postQuantum) add("X25519MLKEM768")
+            add("X25519")
+            add("P256")
+        })
+        val reality = node.realityPublicKey
+        if (reality != null) {
+            put("reality", buildJsonObject {
                 put("enabled", true)
-                put("fingerprint", "chrome")
+                put("public_key", reality)
+                node.realityShortId?.let { put("short_id", it) }
             })
+        } else {
+            // uTLS 只用于基于 TCP 的 TLS。Hysteria2 / TUIC 走 QUIC，文档写明 QUIC 上只有 ECH 有意义。
+            val fingerprint = (node.clientFingerprint ?: settings.utlsFingerprint).takeIf { it in Protocols.FINGERPRINTS } ?: "chrome"
+            if (fingerprint != "off" && node.protocol != Protocols.HYSTERIA2 && node.protocol != Protocols.TUIC) {
+                put("utls", buildJsonObject {
+                    put("enabled", true)
+                    put("fingerprint", fingerprint)
+                })
+            }
+            if (settings.ech) {
+                // 不写死 ECH 配置。核心会向我们的 DoH 查 HTTPS 记录。默认关闭，见 UserSettings。
+                put("ech", buildJsonObject { put("enabled", true) })
+            }
         }
     }
 
