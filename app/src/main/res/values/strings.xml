@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">航道</string>
+    <string name="widget_description">连接或断开航道。不显示节点和服务器。</string>
+</resources>

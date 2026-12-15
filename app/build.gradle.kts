@@ -1,0 +1,127 @@
+import java.security.KeyStore
+import java.security.MessageDigest
+
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.android)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
+}
+
+android {
+    namespace = "io.github.thethreedays.singboxclient"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "io.github.thethreedays.singboxclient"
+        minSdk = 26
+        targetSdk = 35
+        versionCode = 1
+        versionName = "0.1.0"
+        // 构建时钉住调试证书的哈希。重签名之后对不上，只警告，不阻止启动。
+        // 证书不存在时留空，避免在没有 keytool 的环境里误报。
+        buildConfigField("String", "SIGNING_SHA256", "\"${debugCertSha256()}\"")
+    }
+
+    buildTypes {
+        release {
+            // R8 全模式压缩发布包。调试包不压缩，方便看崩溃栈。
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+        }
+    }
+
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("armeabi-v7a", "arm64-v8a", "x86_64")
+            isUniversalApk = true
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
+    }
+    kotlinOptions { jvmTarget = "21" }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+    packaging {
+        resources {
+            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+    }
+}
+
+fun debugCertSha256(): String {
+    val keystore = file("${System.getProperty("user.home")}/.android/debug.keystore")
+    if (!keystore.exists()) {
+        val keytool = System.getProperty("java.home")?.let { file("$it/bin/keytool") }
+        if (keytool == null || !keytool.exists()) return ""
+        keystore.parentFile.mkdirs()
+        exec {
+            commandLine(
+                keytool.absolutePath, "-genkeypair", "-keystore", keystore.absolutePath,
+                "-storepass", "android", "-alias", "androiddebugkey", "-keypass", "android",
+                "-keyalg", "RSA", "-keysize", "2048", "-validity", "10000",
+                "-dname", "CN=Android Debug,O=Android,C=US",
+            )
+        }
+    }
+    return try {
+        val store = KeyStore.getInstance("PKCS12")
+        keystore.inputStream().use { store.load(it, "android".toCharArray()) }
+        val cert = store.getCertificate("androiddebugkey") ?: return ""
+        MessageDigest.getInstance("SHA-256").digest(cert.encoded).joinToString("") { "%02x".format(it) }
+    } catch (_: Exception) {
+        try {
+            val store = KeyStore.getInstance("JKS")
+            keystore.inputStream().use { store.load(it, "android".toCharArray()) }
+            val cert = store.getCertificate("androiddebugkey") ?: return ""
+            MessageDigest.getInstance("SHA-256").digest(cert.encoded).joinToString("") { "%02x".format(it) }
+        } catch (_: Exception) {
+            ""
+        }
+    }
+}
+
+dependencies {
+    implementation(project(":core-api"))
+    implementation(project(":subscription"))
+    implementation(project(":storage"))
+    implementation(project(":tunnel"))
+    if (rootProject.file("core-libbox/libs/libbox.aar").exists()) {
+        implementation(project(":core-libbox"))
+    } else {
+        implementation(project(":core-stub"))
+    }
+
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.compose.ui)
+    implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.compose.icons)
+    implementation(libs.androidx.compose.ui.tooling.preview)
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.androidx.work)
+    implementation(libs.androidx.biometric)
+    implementation(libs.androidx.glance)
+    implementation(libs.androidx.glance.material3)
+    implementation(libs.androidx.camera.camera2)
+    implementation(libs.androidx.camera.lifecycle)
+    implementation(libs.androidx.camera.view)
+    debugImplementation(libs.androidx.compose.ui.tooling)
+    debugImplementation(libs.leakcanary)
+    implementation(libs.androidx.profileinstaller)
+}

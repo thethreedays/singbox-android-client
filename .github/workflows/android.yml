@@ -1,0 +1,29 @@
+name: Android
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  debug:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      # v3 默认还去装已经从 SDK 仓库删掉的 tools 包，装不上就整段失败。
+      # v4 只装 platform-tools。平台和 build-tools 在下一步按工程需要的版本装。
+      - name: Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          log-accepted-android-sdk-licenses: false
+
+      - name: SDK packages
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Unit tests and debug APK
+        run: ./gradlew test assembleDebug --stacktrace

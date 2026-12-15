@@ -1,0 +1,5 @@
+HSPLio/github/thethreedays/singboxclient/HangxianApp;-><init>()V
+HSPLio/github/thethreedays/singboxclient/HangxianApp;->onCreate()V
+HSPLio/github/thethreedays/singboxclient/ui/MainActivity;-><init>()V
+HSPLio/github/thethreedays/singboxclient/ui/MainActivity;->onCreate(Landroid/os/Bundle;)V
+HSPLio/github/thethreedays/singboxclient/session/SessionController;-><init>(Landroid/content/Context;Lio/github/thethreedays/singboxclient/session/ProfileRepository;Lio/github/thethreedays/singboxclient/storage/SecureBlobStore;Lio/github/thethreedays/singboxclient/session/HttpsSubscriptionClient;Lio/github/thethreedays/singboxclient/session/LogHub;Lio/github/thethreedays/singboxclient/session/RuleSetFiles;Lio/github/thethreedays/singboxclient/session/PanelRepository;Lio/github/thethreedays/singboxclient/session/PanelHttp;)V

@@ -1,0 +1,17 @@
+name: Go vulnerabilities
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  sing-box:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        continue-on-error: true
+        with:
+          go-version: "1.26.0"
+      - name: govulncheck
+        run: bash scripts/govulncheck.sh v1.14.9

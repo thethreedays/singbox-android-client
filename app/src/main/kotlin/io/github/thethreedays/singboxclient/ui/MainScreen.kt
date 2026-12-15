@@ -1,0 +1,145 @@
+package io.github.thethreedays.singboxclient.ui
+
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.thethreedays.singboxclient.session.SessionController
+
+private enum class Tab(val label: String) {
+    Home("首页"),
+    Subscriptions("订阅"),
+    Nodes("节点"),
+    Traffic("流量"),
+    More("更多"),
+}
+
+@Composable
+fun MainScreen(session: SessionController) {
+    val state by session.state.collectAsStateWithLifecycle()
+    var tabIndex by rememberSaveable { mutableIntStateOf(0) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+    var editingNode by rememberSaveable { mutableStateOf<String?>(null) }
+    val tab = Tab.entries[tabIndex]
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(state.message) {
+        val message = state.message ?: return@LaunchedEffect
+        snackbar.showSnackbar(message)
+        session.consumeMessage()
+    }
+    AppLock(enabled = state.appLock, onDuress = session::submitDuress) {
+    ProtectWindow(state.secureScreen)
+    if (!state.onboarded) {
+        OnboardingScreen(session)
+        return@AppLock
+    }
+    BoxWithConstraints {
+    val wide = maxWidth >= 600.dp
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
+        bottomBar = {
+            if (!wide) {
+                NavigationBar {
+                    Tab.entries.forEachIndexed { index, item ->
+                        NavigationBarItem(
+                            selected = tabIndex == index,
+                            onClick = { tabIndex = index },
+                            icon = { Icon(tabIcon(item), contentDescription = tabLabel(item)) },
+                            label = { Text(tabLabel(item)) },
+                        )
+                    }
+                }
+            }
+        },
+    ) { padding ->
+        Row(Modifier.padding(padding).fillMaxSize()) {
+        if (wide) {
+            NavigationRail(Modifier.width(88.dp)) {
+                Tab.entries.forEachIndexed { index, item ->
+                    NavigationRailItem(
+                        selected = tabIndex == index,
+                        onClick = { tabIndex = index },
+                        icon = { Icon(tabIcon(item), contentDescription = tabLabel(item)) },
+                        label = { Text(tabLabel(item)) },
+                    )
+                }
+            }
+        }
+        val modifier = Modifier.weight(1f)
+        when {
+            editingNode != null -> NodeEditor(session, editingNode, modifier) { editingNode = null }
+            showSettings -> SettingsScreen(
+                state = state,
+                onFakeIp = session::setFakeIp,
+                onDnsRace = session::setDnsRace,
+                onInterval = session::setSubscriptionInterval,
+                onAppLock = session::setAppLock,
+                onSecure = session::setSecureScreen,
+                onTheme = session::setTheme,
+                onLanguage = session::setLanguage,
+                onPower = session::setPowerSaver,
+                onTls = session::setTls,
+                onBack = { showSettings = false },
+                modifier = modifier,
+            )
+            tab == Tab.Home -> HomeScreen(state, session::connect, session::disconnect, modifier)
+            tab == Tab.Subscriptions -> SecretGate(state.appLock) {
+                SubscriptionScreen(state, session, modifier)
+            }
+            tab == Tab.Nodes -> NodeScreen(state, session::select, session::testLatency, onEdit = { editingNode = it }, onFavorite = session::toggleFavorite, modifier = modifier)
+            tab == Tab.Traffic -> Column(modifier) {
+                TrafficScreen(session, state.trafficAvailable, Modifier.weight(1f))
+                TrafficHistoryList(session, state, Modifier.padding(16.dp))
+            }
+            tab == Tab.More -> MoreScreen(state, session, onOpenSettings = { showSettings = true }, modifier = modifier)
+        }
+        }
+    }
+    }
+    }
+}
+
+@Composable
+private fun tabLabel(tab: Tab): String = when (tab) {
+    Tab.Home -> tx("首页", "Home")
+    Tab.Subscriptions -> tx("订阅", "Subs")
+    Tab.Nodes -> tx("节点", "Nodes")
+    Tab.Traffic -> tx("流量", "Traffic")
+    Tab.More -> tx("更多", "More")
+}
+
+@Composable
+private fun tabIcon(tab: Tab) = when (tab) {
+    Tab.Home -> Icons.Filled.Home
+    Tab.Subscriptions -> Icons.Filled.Info
+    Tab.Nodes -> Icons.Filled.Check
+    Tab.Traffic -> Icons.Filled.Info
+    Tab.More -> Icons.Filled.Settings
+}

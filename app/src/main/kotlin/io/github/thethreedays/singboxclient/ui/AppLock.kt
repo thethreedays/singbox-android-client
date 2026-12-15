@@ -1,0 +1,125 @@
+package io.github.thethreedays.singboxclient.ui
+
+import android.os.Build
+import android.view.WindowManager
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
+
+private const val AUTHENTICATORS =
+    BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+
+/**
+ * 应用锁是界面门闩，不是 Keystore 的 userAuthenticationRequired。
+ * 隧道和后台刷新在没人盯着屏幕时也要解密配置，所以密钥不能绑一次生物识别。
+ * 这里挡住的是打开应用，以及再次查看订阅和日志。
+ */
+@Composable
+fun AppLock(
+    enabled: Boolean,
+    onDuress: (String) -> Boolean = { false },
+    content: @Composable () -> Unit,
+) {
+    var unlocked by rememberSaveable(enabled) { mutableStateOf(!enabled) }
+    if (!unlocked) {
+        LockPanel(onUnlocked = { unlocked = true }, onDuress = onDuress)
+    } else {
+        content()
+    }
+}
+
+@Composable
+fun SecretGate(
+    enabled: Boolean,
+    content: @Composable () -> Unit,
+) {
+    var unlocked by rememberSaveable(enabled) { mutableStateOf(!enabled) }
+    ProtectWindow(enabled)
+    if (!unlocked) {
+        LockPanel(onUnlocked = { unlocked = true }, title = "再次确认后才能查看")
+    } else {
+        content()
+    }
+}
+
+@Composable
+fun ProtectWindow(secret: Boolean) {
+    val activity = LocalContext.current as? FragmentActivity ?: return
+    DisposableEffect(secret) {
+        val window = activity.window
+        if (secret) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        if (Build.VERSION.SDK_INT >= 33) activity.setRecentsScreenshotEnabled(!secret)
+        onDispose {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            if (Build.VERSION.SDK_INT >= 33) activity.setRecentsScreenshotEnabled(true)
+        }
+    }
+}
+
+@Composable
+private fun LockPanel(onUnlocked: () -> Unit, title: String = "航道已锁定", onDuress: (String) -> Boolean = { false }) {
+    val activity = LocalContext.current as FragmentActivity
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(title, style = MaterialTheme.typography.headlineSmall)
+        Text("使用生物识别或设备密码。不接受较弱的指纹等级。")
+        Button(onClick = { promptUnlock(activity, onUnlocked) }) {
+            Text("解锁")
+        }
+        var duress by rememberSaveable { mutableStateOf(false) }
+        var pin by rememberSaveable { mutableStateOf("") }
+        if (duress) {
+            OutlinedTextField(pin, { pin = it.filter(Char::isDigit).take(12) }, label = { Text("胁迫密码") }, visualTransformation = PasswordVisualTransformation())
+            Button(onClick = { if (!onDuress(pin)) pin = "" }) { Text("确认") }
+        } else {
+            TextButton(onClick = { duress = true }) { Text("胁迫密码") }
+        }
+    }
+    LaunchedEffect(Unit) {
+        promptUnlock(activity, onUnlocked)
+    }
+}
+
+internal fun promptUnlock(activity: FragmentActivity, onUnlocked: () -> Unit) {
+    val prompt = BiometricPrompt(
+        activity,
+        ContextCompat.getMainExecutor(activity),
+        object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                onUnlocked()
+            }
+        },
+    )
+    // DEVICE_CREDENTIAL 不能再设取消按钮，系统会自己给一个。
+    val info = BiometricPrompt.PromptInfo.Builder()
+        .setTitle("航道")
+        .setSubtitle("确认是你本人")
+        .setAllowedAuthenticators(AUTHENTICATORS)
+        .build()
+    prompt.authenticate(info)
+}

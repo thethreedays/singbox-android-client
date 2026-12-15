@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <application>
+        <!--
+          exported 必须为 true，系统才能把“始终开启的 VPN / 锁定模式”绑到这个服务。
+          BIND_VPN_SERVICE 把绑定者限制成系统，其他应用不能借这个入口进来。
+        -->
+        <service
+            android:name=".TunnelVpnService"
+            android:exported="true"
+            android:foregroundServiceType="specialUse"
+            android:permission="android.permission.BIND_VPN_SERVICE"
+            android:process=":core"
+            android:stopWithTask="false">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="vpn" />
+        </service>
+        <!--
+          和 VPN 服务同一个 :core 进程，但不加 BIND_VPN_SERVICE。
+          那个权限只有系统有，应用自己绑不上去。exported=false，别的应用也绑不上。
+          不用 isolatedProcess：隔离进程不能建立 VPN，也读不到 Keystore。
+        -->
+        <service
+            android:name=".TunnelControlService"
+            android:exported="false"
+            android:process=":core" />
+    </application>
+</manifest>
