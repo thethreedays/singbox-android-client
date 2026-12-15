@@ -39,11 +39,21 @@ class TunnelVpnService : VpnService() {
     private var stopJob: Job? = null
     private val engineLock = Any()
     private var engine: BoxEngine? = null
+    private var speedText = "航道正在保护网络连接"
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             stopTunnel()
             return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_RECOVER && engine != null) {
+            // 换了物理网络之后，旧连接的路径已经失效。停掉再拉起来，比重置每一条连接便宜，也更干净。
+            startJob?.cancel()
+            startJob = scope.launch {
+                releaseEngine()
+                runEngine()
+            }
+            return START_STICKY
         }
         startInForeground()
         if (startJob?.isActive == true) return START_STICKY
@@ -85,6 +95,9 @@ class TunnelVpnService : VpnService() {
             synchronized(engineLock) { engine = created }
             TunnelRuntime.activeEngine = created
             created.start(config.toString(Charsets.UTF_8))
+            scope.launch {
+                created.traffic.collect { sample -> updateSpeed(sample.upBytesPerSec, sample.downBytesPerSec) }
+            }
             // start 返回后核心仍在跑。一直收集状态，直到断开把这个协程取消。
             created.state.collect { TunnelRuntime.state.value = it }
         } catch (cancelled: CancellationException) {
@@ -126,6 +139,11 @@ class TunnelVpnService : VpnService() {
         }
     }
 
+    private fun updateSpeed(upBytesPerSec: Long, downBytesPerSec: Long) {
+        speedText = "上行 ${upBytesPerSec / 1024} KiB/s · 下行 ${downBytesPerSec / 1024} KiB/s"
+        startInForeground()
+    }
+
     private fun startInForeground() {
         val manager = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -140,7 +158,7 @@ class TunnelVpnService : VpnService() {
         )
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("航道")
-            .setContentText("航道正在保护网络连接")
+            .setContentText(speedText)
             .setSmallIcon(android.R.drawable.ic_lock_lock)
             .setOngoing(true)
             .addAction(0, "断开", stop)
@@ -154,6 +172,7 @@ class TunnelVpnService : VpnService() {
 
     companion object {
         const val ACTION_STOP = "io.github.thethreedays.singboxclient.action.STOP"
+        const val ACTION_RECOVER = "io.github.thethreedays.singboxclient.action.RECOVER"
         private const val CHANNEL_ID = "hangxian-tunnel"
         private const val NOTIFICATION_ID = 1
     }

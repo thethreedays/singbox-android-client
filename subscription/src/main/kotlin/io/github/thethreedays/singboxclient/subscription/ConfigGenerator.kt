@@ -50,6 +50,10 @@ object ConfigGenerator {
         add(settings.muxPadding.toString())
         add(settings.blockQuic.toString())
         add(settings.portHop.toString())
+        add(settings.tcpFastOpen.toString())
+        add(settings.multipathTcp.toString())
+        add(settings.hysteriaUpMbps.toString())
+        add(settings.hysteriaDownMbps.toString())
         add(probeInterval)
         ruleSets.forEach {
             add(it.tag)
@@ -364,6 +368,8 @@ object ConfigGenerator {
                     // 单端口仍保留。跳跃范围来自节点自己的分享链接，不替用户猜一段端口。
                     put("server_ports", buildJsonArray { add(hop) })
                 }
+                if (settings.hysteriaUpMbps > 0) put("up_mbps", settings.hysteriaUpMbps.coerceAtMost(10_000))
+                if (settings.hysteriaDownMbps > 0) put("down_mbps", settings.hysteriaDownMbps.coerceAtMost(10_000))
             }
             Protocols.TUIC -> {
                 put("uuid", node.secret.substringBefore(':'))
@@ -382,6 +388,11 @@ object ConfigGenerator {
         }
         if (node.tls || node.protocol == Protocols.TROJAN || node.protocol == Protocols.HYSTERIA2 || node.protocol == Protocols.TUIC) {
             put("tls", tls(node, settings))
+        }
+        if (node.protocol in MUX_PROTOCOLS) {
+            // 这两个拨号开关只对 TCP 有意义。QUIC 协议不写，避免核心拒绝不认识的组合。
+            if (settings.tcpFastOpen) put("tcp_fast_open", true)
+            if (settings.multipathTcp) put("tcp_multi_path", true)
         }
         if (settings.muxPadding && node.protocol in MUX_PROTOCOLS) {
             // 填充只在用户打开后加到 TCP 代理。Hysteria2 / TUIC 是 QUIC，多路复用字段对它们没有意义。

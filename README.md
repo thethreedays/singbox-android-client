@@ -61,6 +61,7 @@ export ANDROID_HOME=/path/to/android-sdk
 - 泄漏自检、链式代理、默认防截屏、uTLS / ECH / 后量子曲线、密码备份。
 - 策略组（urltest 和故障转移）、本机流量历史、省电、二维码、手动节点、多配置、深色模式和中英界面。宽屏用侧边栏。
 - 安全页：始终开启 VPN 的检测和引导、可选分流 DNS、TLS 分片、多路复用填充、端口跳跃、阻断 QUIC、胁迫密码和一键清除。核心跑在单独进程。威胁模型和隐私政策在 `docs/`。
+- 自动选择看延迟、丢包、抖动和测到的下行。换 Wi-Fi 和蜂窝时重连。TCP Fast Open、Multipath TCP 和 Hysteria2 带宽默认关闭。发布包开 R8，并按 ABI 分包。
 
 ## 还是骨架
 

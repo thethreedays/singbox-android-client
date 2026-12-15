@@ -132,6 +132,27 @@ fun SecretInput(content: @Composable () -> Unit) {
     )
 }
 
+@Composable
+fun PerformanceScreen(session: SessionController, state: SessionUiState, modifier: Modifier, onBack: () -> Unit) {
+    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(tx("性能", "Performance"), style = MaterialTheme.typography.headlineSmall)
+        Button(onClick = onBack) { Text(tx("返回", "Back")) }
+        Text(tx("自动选择同时看延迟、丢包、抖动和测到的下行。接近的节点不会来回换。", "Auto-select uses latency, loss, jitter and measured download. Close nodes stay put."))
+        Button(onClick = session::runSpeedTest, modifier = Modifier.fillMaxWidth()) { Text(tx("测下行", "Test download")) }
+        Text(tx("测速只在隧道连着时进行，请求发给 speed.cloudflare.com。", "The test runs only while connected, and asks speed.cloudflare.com."))
+        ToggleRow("TCP Fast Open", tx("默认关闭。有的网络会把这种握手丢掉。", "Off by default. Some networks drop this handshake."), state.tcpFastOpen) {
+            session.setCoreTuning(it, state.multipathTcp, state.hysteriaUpMbps, state.hysteriaDownMbps)
+        }
+        ToggleRow("Multipath TCP", tx("默认关闭。需要系统和路径都支持。", "Off by default. Needs support from the OS and the path."), state.multipathTcp) {
+            session.setCoreTuning(state.tcpFastOpen, it, state.hysteriaUpMbps, state.hysteriaDownMbps)
+        }
+        Text(tx("Hysteria2 上行 ${state.hysteriaUpMbps} Mbps，下行 ${state.hysteriaDownMbps} Mbps。0 表示不写，用核心默认。", "Hysteria2 up ${state.hysteriaUpMbps} Mbps, down ${state.hysteriaDownMbps} Mbps. 0 omits the field."))
+        Button(onClick = { session.setCoreTuning(state.tcpFastOpen, state.multipathTcp, 50, 200) }) { Text("50 / 200") }
+        Button(onClick = { session.setCoreTuning(state.tcpFastOpen, state.multipathTcp, 0, 0) }) { Text(tx("不限制", "Unset")) }
+        Text(tx("换 Wi-Fi 和蜂窝时会重连。不读取网络名称。", "Switching between Wi-Fi and cellular reconnects. The network name is not read."))
+    }
+}
+
 object ClipboardHygiene {
     fun clear(clipboard: ClipboardManager) {
         if (Build.VERSION.SDK_INT >= 28) clipboard.clearPrimaryClip()

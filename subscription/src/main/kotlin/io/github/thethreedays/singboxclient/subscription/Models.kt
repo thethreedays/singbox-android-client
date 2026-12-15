@@ -105,6 +105,12 @@ data class UserSettings(
     val blockQuic: Boolean = false,
     /** 使用节点里已有的端口范围。没有范围时不编造，编造会连不上。 */
     val portHop: Boolean = false,
+    /** TCP Fast Open 和 Multipath TCP 默认关闭。不是每条路径都支持，打开可能让握手失败。 */
+    val tcpFastOpen: Boolean = false,
+    val multipathTcp: Boolean = false,
+    /** 0 表示不写。Hysteria2 没填带宽时用核心自己的默认，不替用户猜一条带宽。 */
+    val hysteriaUpMbps: Int = 0,
+    val hysteriaDownMbps: Int = 0,
 )
 
 @Serializable

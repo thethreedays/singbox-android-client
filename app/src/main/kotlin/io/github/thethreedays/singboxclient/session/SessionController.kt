@@ -107,6 +107,8 @@ class SessionController(
     private var lockdownState = io.github.thethreedays.singboxclient.core.LockdownState(false, false)
     private var captivePortal = false
     private var integrityWarnings: List<String> = emptyList()
+    private val throughput = HashMap<String, Long>()
+    private var lastTransport: String? = null
     val leakReport: StateFlow<String?> = leakState
 
     init {
@@ -119,6 +121,7 @@ class SessionController(
             syncSchedule()
             if (!ready.isCompleted) ready.complete(Unit)
             launch { trafficHistory.warm() }
+            watchNetwork()
             panel?.let { stored ->
                 launch {
                     try {
@@ -318,7 +321,15 @@ class SessionController(
                     publish(ewma)
                 }
                 // 一批测完再做迟滞。中途样本不齐，提前切换推荐节点会抖动。
-                val recommended = HysteresisSelector.choose(snapshot.recommendedNodeId, ewma)
+                val samples = ewma.map { (id, latency) ->
+                    io.github.thethreedays.singboxclient.core.NodeSample(
+                        id = id,
+                        latencyMs = latency,
+                        loss = if (id in failedNow) 1.0 else 0.0,
+                        downBytesPerSec = throughput[id] ?: 0L,
+                    )
+                }
+                val recommended = io.github.thethreedays.singboxclient.core.NodeScore.choose(snapshot.recommendedNodeId, samples)
                 mutate { current ->
                     current.copy(
                         ewmaMs = ewma.toMap(),
@@ -456,6 +467,68 @@ class SessionController(
                 .invoke(manager, network)
         }.isSuccess
         if (!opened) message("请到系统设置里登录这个网络")
+    }
+
+    fun setCoreTuning(fastOpen: Boolean, multipath: Boolean, upMbps: Int, downMbps: Int) {
+        val up = upMbps.coerceIn(0, 10_000)
+        val down = downMbps.coerceIn(0, 10_000)
+        scope.launch {
+            mutate {
+                it.copy(settings = it.settings.copy(tcpFastOpen = fastOpen, multipathTcp = multipath, hysteriaUpMbps = up, hysteriaDownMbps = down))
+            }
+        }
+    }
+
+    fun runSpeedTest() {
+        if (TunnelRuntime.state.value.status != EngineStatus.Started) {
+            message("先连接再测速，避免把本机地址直接发给测速站")
+            return
+        }
+        val url = "https://speed.cloudflare.com/__down?bytes=200000"
+        if (!io.github.thethreedays.singboxclient.core.SpeedMath.urlAllowed(url)) return
+        scope.launch {
+            val rate = withContext(Dispatchers.IO) {
+                val started = System.nanoTime()
+                val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                try {
+                    connection.connectTimeout = 4_000
+                    connection.readTimeout = 8_000
+                    connection.instanceFollowRedirects = false
+                    val bytes = connection.inputStream.use { it.readBytes().size.toLong() }
+                    io.github.thethreedays.singboxclient.core.SpeedMath.bytesPerSec(bytes, System.nanoTime() - started)
+                } finally {
+                    connection.disconnect()
+                }
+            }
+            snapshot.selectedNodeId?.let { throughput[it] = rate }
+            message("下行 ${formatBytes(rate)}/s")
+        }
+    }
+
+    private fun watchNetwork() {
+        val manager = appContext.getSystemService(android.net.ConnectivityManager::class.java) ?: return
+        runCatching { manager.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: android.net.Network, caps: android.net.NetworkCapabilities) {
+                val kind = when {
+                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) -> "vpn"
+                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+                    else -> "other"
+                }
+                val previous = lastTransport
+                lastTransport = kind
+                if (!io.github.thethreedays.singboxclient.core.NetworkRecovery.switched(previous, kind)) return
+                if (TunnelRuntime.state.value.status != EngineStatus.Started) return
+                runCatching {
+                    ContextCompat.startForegroundService(
+                        appContext,
+                        Intent(appContext, TunnelVpnService::class.java).setAction(TunnelVpnService.ACTION_RECOVER),
+                    )
+                }
+                logs.post(io.github.thethreedays.singboxclient.core.LogLevel.INFO, "网络", "网络切换，正在重连")
+            }
+        }) }
     }
 
     fun setTls(fingerprint: String, ech: Boolean, postQuantum: Boolean) {
@@ -1087,6 +1160,10 @@ class SessionController(
             muxPadding = snapshot.settings.muxPadding,
             blockQuic = snapshot.settings.blockQuic,
             portHop = snapshot.settings.portHop,
+            tcpFastOpen = snapshot.settings.tcpFastOpen,
+            multipathTcp = snapshot.settings.multipathTcp,
+            hysteriaUpMbps = snapshot.settings.hysteriaUpMbps,
+            hysteriaDownMbps = snapshot.settings.hysteriaDownMbps,
             duressSet = book.duressHash.isNotBlank(),
             alwaysOn = lockdownState.alwaysOn,
             blockWithoutVpn = lockdownState.blockWithoutVpn,

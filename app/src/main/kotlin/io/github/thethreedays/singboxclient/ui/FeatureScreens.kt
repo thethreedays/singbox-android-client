@@ -62,6 +62,7 @@ fun MoreScreen(
         "editor" -> NodeEditor(session, editing, modifier) { page = "menu" }
         "share" -> shareId?.let { QrShare(session, it, modifier) { page = "menu" } }
         "security" -> SecurityScreen(session, state, modifier) { page = "menu" }
+        "speed" -> PerformanceScreen(session, state, modifier) { page = "menu" }
         "scan" -> QrScan(
             onText = { text ->
                 session.importText(text)
@@ -77,6 +78,7 @@ fun MoreScreen(
             Button(onClick = { page = "rules" }, modifier = Modifier.fillMaxWidth()) { Text(tx("规则集", "Rule sets")) }
             Button(onClick = { page = "panel" }, modifier = Modifier.fillMaxWidth()) { Text(tx("机场面板", "Panel")) }
             Button(onClick = { page = "security" }, modifier = Modifier.fillMaxWidth()) { Text(tx("安全", "Security")) }
+            Button(onClick = { page = "speed" }, modifier = Modifier.fillMaxWidth()) { Text(tx("性能", "Performance")) }
             Button(onClick = { page = "leak" }, modifier = Modifier.fillMaxWidth()) { Text(tx("泄漏自检", "Leak check")) }
             Button(onClick = { page = "chain" }, modifier = Modifier.fillMaxWidth()) { Text(tx("链式代理", "Chain")) }
             Button(onClick = { page = "groups" }, modifier = Modifier.fillMaxWidth()) { Text(tx("策略组", "Groups")) }
