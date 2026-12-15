@@ -63,6 +63,7 @@ export ANDROID_HOME=/path/to/android-sdk
 - 安全页：始终开启 VPN 的检测和引导、可选分流 DNS、TLS 分片、多路复用填充、端口跳跃、阻断 QUIC、胁迫密码和一键清除。核心跑在单独进程。威胁模型和隐私政策在 `docs/`。
 - 自动选择看延迟、丢包、抖动和测到的下行。换 Wi-Fi 和蜂窝时重连。TCP Fast Open、Multipath TCP 和 Hysteria2 带宽默认关闭。发布包开 R8，并按 ABI 分包。
 - 首次说明、节点搜索和收藏、开机或不可信网络自动连接（默认关）、分享导入、自定义规则、可选原始配置、面板公告和本地到期提醒、脱敏崩溃记录、加密 WebDAV。电视用同一套界面。
+- 模块边界检查、解析器随机输入测试、Jacoco 报告、Dependabot，以及单独的密钥扫描、CodeQL 和 govulncheck。说明见 `CONTRIBUTING.md` 和 `docs/adr/`。
 
 ## 还是骨架
 
