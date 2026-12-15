@@ -56,6 +56,10 @@ fun MainScreen(session: SessionController) {
     }
     AppLock(enabled = state.appLock, onDuress = session::submitDuress) {
     ProtectWindow(state.secureScreen)
+    if (!state.onboarded) {
+        OnboardingScreen(session)
+        return@AppLock
+    }
     BoxWithConstraints {
     val wide = maxWidth >= 600.dp
     Scaffold(
@@ -109,7 +113,7 @@ fun MainScreen(session: SessionController) {
             tab == Tab.Subscriptions -> SecretGate(state.appLock) {
                 SubscriptionScreen(state, session, modifier)
             }
-            tab == Tab.Nodes -> NodeScreen(state, session::select, session::testLatency, onEdit = { editingNode = it }, modifier = modifier)
+            tab == Tab.Nodes -> NodeScreen(state, session::select, session::testLatency, onEdit = { editingNode = it }, onFavorite = session::toggleFavorite, modifier = modifier)
             tab == Tab.Traffic -> Column(modifier) {
                 TrafficScreen(session, state.trafficAvailable, Modifier.weight(1f))
                 TrafficHistoryList(session, state, Modifier.padding(16.dp))

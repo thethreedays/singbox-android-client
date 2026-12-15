@@ -37,6 +37,12 @@ data class PanelAccount(
     val expireAtEpochSec: Long?,
     /** 含令牌的订阅地址。只用来导入，不进日志，界面只显示主机名。 */
     val subscribeUrl: String,
+    val notices: List<PanelNotice> = emptyList(),
+)
+
+data class PanelNotice(
+    val title: String,
+    val body: String,
 )
 
 class PanelParseException(message: String) : IllegalArgumentException(message)
@@ -84,7 +90,22 @@ object V2BoardPanel : PanelAdapter {
             totalBytes = data.long("transfer_enable"),
             expireAtEpochSec = data.longOrNull("expired_at"),
             subscribeUrl = subscribe,
+            notices = notices(data),
         )
+    }
+
+    private fun notices(data: JsonObject): List<PanelNotice> {
+        val found = ArrayList<PanelNotice>()
+        for (key in listOf("announcements", "notices", "tickets")) {
+            val array = data[key] as? kotlinx.serialization.json.JsonArray ?: continue
+            array.forEach { element ->
+                val item = element as? JsonObject ?: return@forEach
+                val title = item.string("title").orEmpty().ifBlank { item.string("subject").orEmpty() }
+                val body = item.string("content").orEmpty().ifBlank { item.string("body").orEmpty() }
+                if (title.isNotBlank() || body.isNotBlank()) found += PanelNotice(title.ifBlank { "通知" }, body)
+            }
+        }
+        return found
     }
 
     /**

@@ -28,6 +28,10 @@ object ConfigGenerator {
         groups: List<PolicyGroup> = emptyList(),
         chain: List<String> = emptyList(),
         probeInterval: String = "3m",
+        customRules: List<CustomRule> = emptyList(),
+        hosts: List<HostOverride> = emptyList(),
+        rawConfig: String = "",
+        useRawConfig: Boolean = false,
     ): String {
         val digest = MessageDigest.getInstance("SHA-256")
         fun add(value: String) {
@@ -69,6 +73,16 @@ object ConfigGenerator {
             add(it.toleranceMs.toString())
         }
         chain.forEach { add(it) }
+        customRules.forEach {
+            add(it.match)
+            add(it.outbound)
+        }
+        hosts.forEach {
+            add(it.name)
+            add(it.address)
+        }
+        add(useRawConfig.toString())
+        add(rawConfig)
         return digest.digest().toHex()
     }
 
@@ -81,7 +95,15 @@ object ConfigGenerator {
         groups: List<PolicyGroup> = emptyList(),
         chain: List<String> = emptyList(),
         probeInterval: String = "3m",
+        customRules: List<CustomRule> = emptyList(),
+        hosts: List<HostOverride> = emptyList(),
+        rawConfig: String = "",
+        useRawConfig: Boolean = false,
     ): String {
+        if (useRawConfig) {
+            // 关闭时根本不会进这里。打开后仍拒绝 insecure，其余字段按用户原文。
+            return RawConfig.accept(rawConfig) ?: throw IllegalArgumentException("原始配置不是合法 JSON，或把 insecure 设成了 true")
+        }
         require(nodes.isNotEmpty()) { "没有节点，不能生成配置" }
         val detours = ChainPlan.detourByTag(nodes, chain)
         val exitTag = ChainPlan.exitId(chain, nodes)?.let { id -> nodes.firstOrNull { it.id == id }?.tag }
@@ -94,18 +116,21 @@ object ConfigGenerator {
             else -> nodes.first().tag
         }
         val split = splitDnsActive(settings, ruleSets)
+        val acceptedRules = customRules.filter { CustomRoutes.ruleOk(it) }
+        val acceptedHosts = hosts.filter { CustomRoutes.hostOk(it) }
+        val needsDirect = ruleSets.any { it.outbound == "direct" } || split || acceptedRules.any { it.outbound == "direct" }
         val root = buildJsonObject {
             put("log", buildJsonObject {
                 // warn 而不是 debug：核心的 debug 日志会带上拨号目标，没有排障开关之前不打开。
                 put("level", "warn")
                 put("timestamp", true)
             })
-            put("dns", dns(settings, split))
+            put("dns", dns(settings, split, acceptedHosts))
             put("inbounds", buildJsonArray { add(tunInbound()) })
-            put("outbounds", outbounds(nodes, groups, defaultTag, ruleSets.any { it.outbound == "direct" } || split, detours, settings, probeInterval))
+            put("outbounds", outbounds(nodes, groups, defaultTag, needsDirect, detours, settings, probeInterval))
             val endpointList = endpoints(nodes, detours)
             if (endpointList.isNotEmpty()) put("endpoints", endpointList)
-            put("route", route(ruleSets, settings.blockQuic))
+            put("route", route(ruleSets, settings.blockQuic, acceptedRules))
             if (ruleSets.any { it.localPath == null }) {
                 // 没有远程规则集时不落 cache.db。有 .srs 时才记住下载结果，避免每次启动都重新拉。
                 // 不把 DNS 和 FakeIP 写进这个文件：那是访问历史，不该留在磁盘上。
@@ -158,7 +183,7 @@ object ConfigGenerator {
         return name.isNotBlank() && !name.contains("://")
     }
 
-    private fun dns(settings: UserSettings, split: Boolean): JsonObject = buildJsonObject {
+    private fun dns(settings: UserSettings, split: Boolean, hosts: List<HostOverride>): JsonObject = buildJsonObject {
         put("servers", buildJsonArray {
             add(doh("doh-cloudflare", "1.1.1.1", "cloudflare-dns.com", if (split) "proxy" else null))
             if (settings.dnsRace) {
@@ -177,7 +202,7 @@ object ConfigGenerator {
                 })
             }
         })
-        put("rules", dnsRules(settings, split))
+        put("rules", dnsRules(settings, split, hosts))
         put("final", "doh-cloudflare")
         // prefer_ipv4 仍会解析 AAAA，只是优先用 IPv4。关掉 IPv6 解析并不能代替把 ::/0 送进隧道。
         put("strategy", "prefer_ipv4")
@@ -204,7 +229,16 @@ object ConfigGenerator {
         })
     }
 
-    private fun dnsRules(settings: UserSettings, split: Boolean): JsonArray = buildJsonArray {
+    private fun dnsRules(settings: UserSettings, split: Boolean, hosts: List<HostOverride>): JsonArray = buildJsonArray {
+        hosts.forEach { host ->
+            val kind = if (host.address.contains(':')) "AAAA" else "A"
+            add(buildJsonObject {
+                put("domain", host.name)
+                put("action", "predefined")
+                put("rcode", "NOERROR")
+                put("answer", buildJsonArray { add("${host.name}. IN $kind ${host.address}") })
+            })
+        }
         if (settings.fakeIp) {
             // A/AAAA 直接给 FakeIP，不再打到上游。其他类型（HTTPS、TXT）继续走下面的 DoH。
             add(buildJsonObject {
@@ -472,7 +506,7 @@ object ConfigGenerator {
         }
     }
 
-    private fun route(ruleSets: List<BinaryRuleSet>, blockQuic: Boolean): JsonObject = buildJsonObject {
+    private fun route(ruleSets: List<BinaryRuleSet>, blockQuic: Boolean, customRules: List<CustomRule>): JsonObject = buildJsonObject {
         put("rules", buildJsonArray {
             add(buildJsonObject { put("action", "sniff") })
             // 端口 53 和 dns_address 都交给核心，系统解析器看不到查询。
@@ -487,6 +521,13 @@ object ConfigGenerator {
                     put("port", 443)
                     put("action", "route")
                     put("outbound", "block")
+                })
+            }
+            customRules.forEach { rule ->
+                add(buildJsonObject {
+                    if (CustomRoutes.isIp(rule.match)) put("ip_cidr", rule.match) else put("domain", rule.match)
+                    put("action", "route")
+                    put("outbound", rule.outbound)
                 })
             }
             ruleSets.forEach { ruleSet ->

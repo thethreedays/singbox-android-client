@@ -139,6 +139,14 @@ data class ProfileSnapshot(
     /** 入口在前、出口在后。少于 2 个节点时不写 detour。 */
     val chain: List<String> = emptyList(),
     val groups: List<PolicyGroup> = emptyList(),
+    /** 收藏的节点 id。只影响排序，不改变选中的出站。 */
+    val favoriteIds: List<String> = emptyList(),
+    /** 用户规则。默认空，所以仍然是全隧道。 */
+    val customRules: List<CustomRule> = emptyList(),
+    val hosts: List<HostOverride> = emptyList(),
+    /** 原始配置默认关闭。关闭时生成器忽略这段文本。 */
+    val useRawConfig: Boolean = false,
+    val rawConfig: String = "",
 )
 
 /**

@@ -34,6 +34,11 @@ data class ProfileBook(
     /** 胁迫密码的盐和哈希。空表示没设。输对它会擦除，不会解锁。 */
     val duressSalt: String = "",
     val duressHash: String = "",
+    /** 第一次打开的说明走过之后才是 true。跳过也算走过。 */
+    val onboarded: Boolean = false,
+    /** 开机自动连接和不可信网络自动连接都默认关闭。不读 Wi-Fi 名称。 */
+    val autoConnectBoot: Boolean = false,
+    val autoConnectUntrusted: Boolean = false,
 ) {
     val active: ProfileSnapshot
         get() = profiles.firstOrNull { it.id == activeId }?.snapshot

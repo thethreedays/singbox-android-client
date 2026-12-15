@@ -63,6 +63,7 @@ fun MoreScreen(
         "share" -> shareId?.let { QrShare(session, it, modifier) { page = "menu" } }
         "security" -> SecurityScreen(session, state, modifier) { page = "menu" }
         "speed" -> PerformanceScreen(session, state, modifier) { page = "menu" }
+        "daily" -> DailyScreen(session, state, modifier) { page = "menu" }
         "scan" -> QrScan(
             onText = { text ->
                 session.importText(text)
@@ -79,6 +80,7 @@ fun MoreScreen(
             Button(onClick = { page = "panel" }, modifier = Modifier.fillMaxWidth()) { Text(tx("机场面板", "Panel")) }
             Button(onClick = { page = "security" }, modifier = Modifier.fillMaxWidth()) { Text(tx("安全", "Security")) }
             Button(onClick = { page = "speed" }, modifier = Modifier.fillMaxWidth()) { Text(tx("性能", "Performance")) }
+            Button(onClick = { page = "daily" }, modifier = Modifier.fillMaxWidth()) { Text(tx("日常", "Daily")) }
             Button(onClick = { page = "leak" }, modifier = Modifier.fillMaxWidth()) { Text(tx("泄漏自检", "Leak check")) }
             Button(onClick = { page = "chain" }, modifier = Modifier.fillMaxWidth()) { Text(tx("链式代理", "Chain")) }
             Button(onClick = { page = "groups" }, modifier = Modifier.fillMaxWidth()) { Text(tx("策略组", "Groups")) }
@@ -248,6 +250,8 @@ private fun PanelScreen(
                 Text(state.panelPlan ?: "套餐未知")
                 Text(state.panelUsage ?: "流量未知")
                 Button(onClick = session::importPanelSubscription, modifier = Modifier.fillMaxWidth()) { Text("导入订阅") }
+                Button(onClick = session::openPanelSite, modifier = Modifier.fillMaxWidth()) { Text(tx("在浏览器里续费", "Renew in the browser")) }
+                state.panelNotices.forEach { notice -> Text(notice) }
                 Button(onClick = session::logoutPanel, modifier = Modifier.fillMaxWidth()) { Text("退出") }
             } else {
                 OutlinedTextField(base, { base = it }, label = { Text("面板地址") }, modifier = Modifier.fillMaxWidth())

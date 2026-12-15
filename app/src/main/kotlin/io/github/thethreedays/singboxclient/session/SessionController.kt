@@ -247,7 +247,7 @@ class SessionController(
             message("尚未链入 libbox，不能连接。请先按文档构建核心。")
             return
         }
-        if (snapshot.nodes.isEmpty()) {
+        if (snapshot.nodes.isEmpty() && !snapshot.useRawConfig) {
             message("还没有节点")
             return
         }
@@ -518,6 +518,10 @@ class SessionController(
                 }
                 val previous = lastTransport
                 lastTransport = kind
+                val trusted = caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_TRUSTED)
+                if (!trusted && book.autoConnectUntrusted && TunnelRuntime.state.value.status != EngineStatus.Started) {
+                    connect()
+                }
                 if (!io.github.thethreedays.singboxclient.core.NetworkRecovery.switched(previous, kind)) return
                 if (TunnelRuntime.state.value.status != EngineStatus.Started) return
                 runCatching {
@@ -827,6 +831,121 @@ class SessionController(
         }
     }
 
+    fun completeOnboarding() {
+        updateBook { it.copy(onboarded = true) }
+    }
+
+    fun setAutoConnect(boot: Boolean, untrusted: Boolean) {
+        updateBook { it.copy(autoConnectBoot = boot, autoConnectUntrusted = untrusted) }
+    }
+
+    fun shouldConnectOnBoot(): Boolean = book.autoConnectBoot
+
+    fun toggleFavorite(id: String) {
+        scope.launch {
+            mutate { current ->
+                val next = if (id in current.favoriteIds) current.favoriteIds - id else current.favoriteIds + id
+                current.copy(favoriteIds = next)
+            }
+        }
+    }
+
+    fun addCustomRule(match: String, outbound: String) {
+        val rule = io.github.thethreedays.singboxclient.subscription.CustomRule(match.trim(), outbound)
+        if (!io.github.thethreedays.singboxclient.subscription.CustomRoutes.ruleOk(rule)) {
+            message("规则只接受域名或 IP，出站只能是代理、直连或拦截")
+            return
+        }
+        scope.launch { mutate { it.copy(customRules = it.customRules + rule) } }
+    }
+
+    fun addHost(name: String, address: String) {
+        val host = io.github.thethreedays.singboxclient.subscription.HostOverride(name.trim(), address.trim())
+        if (!io.github.thethreedays.singboxclient.subscription.CustomRoutes.hostOk(host)) {
+            message("主机覆盖需要域名和合法 IP")
+            return
+        }
+        scope.launch { mutate { it.copy(hosts = it.hosts + host) } }
+    }
+
+    fun setRawConfig(enabled: Boolean, text: String) {
+        if (enabled && io.github.thethreedays.singboxclient.subscription.RawConfig.accept(text) == null) {
+            message("原始配置必须是带出站的 JSON，并且不能把 insecure 设为 true")
+            return
+        }
+        scope.launch { mutate { it.copy(useRawConfig = enabled, rawConfig = if (enabled) text else it.rawConfig) } }
+    }
+
+    fun exportCrashLog() {
+        val file = java.io.File(appContext.noBackupFilesDir, "crash.log")
+        if (!file.isFile) {
+            message("还没有崩溃记录")
+            return
+        }
+        val text = io.github.thethreedays.singboxclient.core.CrashRedactor.redact(file.readText())
+        file.writeText(text)
+        message(text.take(180))
+    }
+
+    fun uploadWebDav(url: String, password: CharArray) {
+        if (!io.github.thethreedays.singboxclient.core.WebDavPayload.urlAllowed(url)) {
+            password.fill('\u0000')
+            message("WebDAV 只接受 HTTPS，地址里不能带账号")
+            return
+        }
+        scope.launch {
+            try {
+                val plain = io.github.thethreedays.singboxclient.subscription.ProfileCodec.encode(book).toByteArray()
+                val body = io.github.thethreedays.singboxclient.core.WebDavPayload.ciphertext(password, plain)
+                plain.fill(0)
+                withContext(Dispatchers.IO) {
+                    val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                    try {
+                        connection.requestMethod = "PUT"
+                        connection.connectTimeout = 15_000
+                        connection.readTimeout = 20_000
+                        connection.doOutput = true
+                        connection.setRequestProperty("Content-Type", "application/octet-stream")
+                        connection.outputStream.use { it.write(body) }
+                        val code = connection.responseCode
+                        if (code !in 200..299 && code != 201 && code != 204) {
+                            message("WebDAV 没有接受这份加密备份（$code）")
+                        } else {
+                            message("已上传加密备份")
+                        }
+                    } finally {
+                        connection.disconnect()
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                message(safeMessage(error))
+            } finally {
+                password.fill('\u0000')
+            }
+        }
+    }
+
+    fun openPanelSite() {
+        val origin = panel?.baseUrl
+        if (origin.isNullOrBlank() || !origin.startsWith("https://")) {
+            message("还没有面板地址")
+            return
+        }
+        val view = Intent(Intent.ACTION_VIEW, android.net.Uri.parse(origin))
+        view.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { appContext.startActivity(view) }.onFailure { message("无法打开浏览器") }
+    }
+
+    fun importShared(text: String?) {
+        if (text == null || !io.github.thethreedays.singboxclient.core.ShareImport.allowed(text)) {
+            if (!text.isNullOrBlank()) message("只接受 https、sing-box、clash 和节点链接")
+            return
+        }
+        importText(text)
+    }
+
     fun importPanelSubscription() {
         val url = panelSubscribeUrl
         if (url.isNullOrBlank()) {
@@ -945,6 +1064,12 @@ class SessionController(
         }
         panelUsage = if (expiry == null) usage else "$usage · 到期 $expiry"
         panelPlanName = account.planName
+        panelNotices = account.notices.map { notice ->
+            if (notice.body.isBlank()) notice.title else "${notice.title}：${notice.body}"
+        }
+        io.github.thethreedays.singboxclient.core.ExpiryReminder.message(account.expireAtEpochSec, System.currentTimeMillis() / 1000)?.let { reminder ->
+            ExpiryNotifier.show(appContext, reminder)
+        }
         rememberSecrets()
         publish()
         if (announce) message("已登录面板")
@@ -952,6 +1077,7 @@ class SessionController(
 
     private var panelUsage: String? = null
     private var panelPlanName: String? = null
+    private var panelNotices: List<String> = emptyList()
 
     private fun formatUsage(upload: Long, download: Long, total: Long): String {
         val used = upload + download
@@ -1018,6 +1144,10 @@ class SessionController(
             groups = snapshot.groups,
             chain = snapshot.chain,
             probeInterval = interval,
+            customRules = snapshot.customRules,
+            hosts = snapshot.hosts,
+            rawConfig = snapshot.rawConfig,
+            useRawConfig = snapshot.useRawConfig,
         )
         return configCache.getOrBuild(key) {
             ConfigGenerator.generate(
@@ -1029,6 +1159,10 @@ class SessionController(
                 groups = snapshot.groups,
                 chain = snapshot.chain,
                 probeInterval = interval,
+                customRules = snapshot.customRules,
+                hosts = snapshot.hosts,
+                rawConfig = snapshot.rawConfig,
+                useRawConfig = snapshot.useRawConfig,
             )
         }
     }
@@ -1164,6 +1298,11 @@ class SessionController(
             multipathTcp = snapshot.settings.multipathTcp,
             hysteriaUpMbps = snapshot.settings.hysteriaUpMbps,
             hysteriaDownMbps = snapshot.settings.hysteriaDownMbps,
+            onboarded = book.onboarded,
+            autoConnectBoot = book.autoConnectBoot,
+            autoConnectUntrusted = book.autoConnectUntrusted,
+            useRawConfig = snapshot.useRawConfig,
+            panelNotices = panelNotices,
             duressSet = book.duressHash.isNotBlank(),
             alwaysOn = lockdownState.alwaysOn,
             blockWithoutVpn = lockdownState.blockWithoutVpn,
@@ -1187,6 +1326,9 @@ class SessionController(
                         else -> "未测试"
                     },
                     selected = !snapshot.autoSelect && snapshot.selectedNodeId == node.id,
+                    favorite = node.id in snapshot.favoriteIds,
+                    region = io.github.thethreedays.singboxclient.core.NodeCatalog.region(node.name, node.server),
+                    latencyMs = ewma[node.id],
                 )
             },
             subscriptions = snapshot.subscriptions.map { item ->

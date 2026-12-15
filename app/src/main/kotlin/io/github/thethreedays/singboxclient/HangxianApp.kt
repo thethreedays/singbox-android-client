@@ -27,8 +27,18 @@ class HangxianApp : Application() {
     lateinit var session: SessionController
         private set
 
+    fun sessionReady(): Boolean = ::session.isInitialized
+
     override fun onCreate() {
         super.onCreate()
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            runCatching {
+                val text = io.github.thethreedays.singboxclient.core.CrashRedactor.redact(error.stackTraceToString())
+                java.io.File(noBackupFilesDir, "crash.log").writeText(text)
+            }
+            previous?.uncaughtException(thread, error)
+        }
         EngineModule.bind(this)
         TunnelRuntime.host = EngineModule
         if (isCoreProcess()) {

@@ -16,6 +16,9 @@ data class NodeRow(
     val endpoint: String,
     val latencyLabel: String,
     val selected: Boolean,
+    val favorite: Boolean = false,
+    val region: String = "",
+    val latencyMs: Double? = null,
 )
 
 @Immutable
@@ -78,6 +81,11 @@ data class SessionUiState(
     val multipathTcp: Boolean = false,
     val hysteriaUpMbps: Int = 0,
     val hysteriaDownMbps: Int = 0,
+    val onboarded: Boolean = false,
+    val autoConnectBoot: Boolean = false,
+    val autoConnectUntrusted: Boolean = false,
+    val useRawConfig: Boolean = false,
+    val panelNotices: List<String> = emptyList(),
     val duressSet: Boolean = false,
     val alwaysOn: Boolean = false,
     val blockWithoutVpn: Boolean = false,
