@@ -15,6 +15,7 @@
             android:exported="true"
             android:foregroundServiceType="specialUse"
             android:permission="android.permission.BIND_VPN_SERVICE"
+            android:process=":core"
             android:stopWithTask="false">
             <intent-filter>
                 <action android:name="android.net.VpnService" />
@@ -23,5 +24,14 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="vpn" />
         </service>
+        <!--
+          和 VPN 服务同一个 :core 进程，但不加 BIND_VPN_SERVICE。
+          那个权限只有系统有，应用自己绑不上去。exported=false，别的应用也绑不上。
+          不用 isolatedProcess：隔离进程不能建立 VPN，也读不到 Keystore。
+        -->
+        <service
+            android:name=".TunnelControlService"
+            android:exported="false"
+            android:process=":core" />
     </application>
 </manifest>

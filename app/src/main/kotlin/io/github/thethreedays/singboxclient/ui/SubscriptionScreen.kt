@@ -55,6 +55,7 @@ fun SubscriptionScreen(
                     val text = clipboard.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
                     if (text.isBlank()) return@Button
                     session.importText(text)
+                    ClipboardHygiene.clear(clipboard)
                 },
                 enabled = !state.busy,
             ) {

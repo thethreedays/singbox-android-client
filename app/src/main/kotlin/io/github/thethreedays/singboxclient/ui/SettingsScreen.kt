@@ -157,7 +157,7 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun ToggleRow(
+internal fun ToggleRow(
     title: String,
     detail: String,
     checked: Boolean,

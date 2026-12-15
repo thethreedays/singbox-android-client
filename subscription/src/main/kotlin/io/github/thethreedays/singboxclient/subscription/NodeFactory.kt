@@ -33,13 +33,14 @@ internal class NodeFactory(
         localAddress: String? = null,
         peerPublicKey: String? = null,
         preSharedKey: String? = null,
+        hopPorts: String? = null,
     ): ProxyNode? {
         if (protocol !in Protocols.PROXY) return null
         val normalizedServer = normalizeServer(server) ?: return null
         if (port !in 1..65535) return null
         if (secret.isBlank()) return null
         // 新字段为空时不参与哈希，这样旧节点的 id 不变，延迟记录还能对上。
-        val extra = listOf(realityPublicKey, realityShortId, clientFingerprint, localAddress, peerPublicKey, preSharedKey)
+        val extra = listOf(realityPublicKey, realityShortId, clientFingerprint, localAddress, peerPublicKey, preSharedKey, hopPorts)
         val id = if (extra.all { it.isNullOrBlank() }) {
             fingerprint(protocol, normalizedServer, port, secret, method, network, path, host, sni, alpn, flow, congestion, tls)
         } else {
@@ -69,6 +70,7 @@ internal class NodeFactory(
             localAddress = localAddress.blankToNull(),
             peerPublicKey = peerPublicKey.blankToNull(),
             preSharedKey = preSharedKey.blankToNull(),
+            hopPorts = HopPorts.normalize(hopPorts),
         )
     }
 

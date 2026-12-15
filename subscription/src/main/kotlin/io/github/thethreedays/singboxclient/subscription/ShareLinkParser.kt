@@ -76,6 +76,7 @@ internal object ShareLinkParser {
             realityPublicKey = query["pbk"],
             realityShortId = query["sid"],
             clientFingerprint = query["fp"],
+            hopPorts = query["mport"] ?: query["hop"],
         )
     }
 

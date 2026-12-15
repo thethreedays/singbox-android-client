@@ -25,6 +25,10 @@ class RuleSetFiles(context: Context) {
         }
     }
 
+    fun clear() {
+        directory.listFiles()?.forEach { it.delete() }
+    }
+
     fun delete(name: String?) {
         if (name.isNullOrBlank()) return
         file(name).delete()

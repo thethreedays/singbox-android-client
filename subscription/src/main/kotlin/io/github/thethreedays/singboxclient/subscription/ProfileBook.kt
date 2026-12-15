@@ -31,6 +31,9 @@ data class ProfileBook(
     val leakExitUrl: String = LeakCheck.DEFAULT_EXIT_URL,
     val leakStunHost: String = LeakCheck.DEFAULT_STUN_HOST,
     val leakStunPort: Int = LeakCheck.DEFAULT_STUN_PORT,
+    /** 胁迫密码的盐和哈希。空表示没设。输对它会擦除，不会解锁。 */
+    val duressSalt: String = "",
+    val duressHash: String = "",
 ) {
     val active: ProfileSnapshot
         get() = profiles.firstOrNull { it.id == activeId }?.snapshot

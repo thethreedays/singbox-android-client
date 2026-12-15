@@ -46,6 +46,14 @@ class SecureBlobStore(context: Context) {
         }
     }
 
+    suspend fun wipe() = withContext(Dispatchers.IO) {
+        directory.listFiles()?.forEach { file ->
+            if (file.isDirectory) file.listFiles()?.forEach { it.delete() }
+            file.delete()
+        }
+        cipher.deleteKey()
+    }
+
     suspend fun delete(name: String) = withContext(Dispatchers.IO) {
         File(directory, name).delete()
         File(directory, "$name.tmp").delete()
@@ -64,6 +72,11 @@ class SecureBlobStore(context: Context) {
 }
 
 internal class KeystoreCipher {
+    fun deleteKey() {
+        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        keyStore.deleteEntry(ALIAS)
+    }
+
     fun encrypt(plain: ByteArray): ByteArray {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, secretKey())

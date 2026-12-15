@@ -1,7 +1,9 @@
 package io.github.thethreedays.singboxclient
 
+import android.app.ActivityManager
 import android.app.Application
 import android.content.pm.ApplicationInfo
+import android.os.Build
 import io.github.thethreedays.singboxclient.core.CoreLimits
 import io.github.thethreedays.singboxclient.core.EngineStatus
 import io.github.thethreedays.singboxclient.engine.EngineModule
@@ -14,6 +16,7 @@ import io.github.thethreedays.singboxclient.session.RuleSetFiles
 import io.github.thethreedays.singboxclient.session.SessionController
 import io.github.thethreedays.singboxclient.session.TunnelSignals
 import io.github.thethreedays.singboxclient.storage.SecureBlobStore
+import io.github.thethreedays.singboxclient.tunnel.TunnelLink
 import io.github.thethreedays.singboxclient.tunnel.TunnelRuntime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,9 +29,14 @@ class HangxianApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        // 服务跑在同一个进程里。先绑定引擎，再让界面去读 capabilities。
         EngineModule.bind(this)
         TunnelRuntime.host = EngineModule
+        if (isCoreProcess()) {
+            // 核心进程只跑引擎和转发。不建界面会话，避免后台再拉一次订阅。
+            TunnelRuntime.onLog = { level, line -> TunnelLink.offerLog(level, line) }
+            return
+        }
+        TunnelLink.bind(this)
         val store = SecureBlobStore(this)
         val debuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
         val logs = LogHub(if (debuggable) CoreLimits.LOG_RING_DEBUG else CoreLimits.LOG_RING_RELEASE)
@@ -50,5 +58,18 @@ class HangxianApp : Application() {
                 TunnelSignals.publish(this@HangxianApp, connected)
             }
         }
+    }
+
+    private fun isCoreProcess(): Boolean {
+        val name = if (Build.VERSION.SDK_INT >= 28) {
+            getProcessName()
+        } else {
+            val pid = android.os.Process.myPid()
+            getSystemService(ActivityManager::class.java).runningAppProcesses
+                ?.firstOrNull { it.pid == pid }
+                ?.processName
+                .orEmpty()
+        }
+        return name.endsWith(":core")
     }
 }

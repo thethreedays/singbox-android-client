@@ -54,7 +54,7 @@ fun MainScreen(session: SessionController) {
         snackbar.showSnackbar(message)
         session.consumeMessage()
     }
-    AppLock(enabled = state.appLock) {
+    AppLock(enabled = state.appLock, onDuress = session::submitDuress) {
     ProtectWindow(state.secureScreen)
     BoxWithConstraints {
     val wide = maxWidth >= 600.dp

@@ -49,6 +49,11 @@ data class ProxyNode(
     val localAddress: String? = null,
     val peerPublicKey: String? = null,
     val preSharedKey: String? = null,
+    /**
+     * Hysteria2 端口跳跃，形如 20000:50000。
+     * 只有用户打开跳跃开关才写进配置。单端口更兼容，所以默认不用这段。
+     */
+    val hopPorts: String? = null,
 ) {
     /** 给 sing-box 用的出站标签。取哈希前缀，日志里出现标签时看不出密码。 */
     val tag: String get() = "n-" + id.take(16)
@@ -83,6 +88,23 @@ data class UserSettings(
      * 默认带上 X25519MLKEM768。这是 sing-box 1.13 起的默认曲线之一，关掉才会从列表里拿掉。
      */
     val postQuantum: Boolean = true,
+    /**
+     * 分流 DNS 默认关闭。打开后，中国大陆域名走国内 DoH 且 detour 为 direct，
+     * 其余走境外 DoH 且 detour 为 proxy。两边都看不到对方的查询。
+     * 没有本地的 geosite-cn 规则集时，生成器不会启用，避免把全部查询送给国内解析。
+     */
+    val splitDns: Boolean = false,
+    val domesticDohIp: String = "223.5.5.5",
+    val domesticDohName: String = "dns.alidns.com",
+    /** TLS 分片和记录分片默认关闭。它们改变握手外形，部分服务器会直接断开。 */
+    val tlsFragment: Boolean = false,
+    val recordFragment: Boolean = false,
+    /** 多路复用填充默认关闭。只加在 TCP 代理上，QUIC 协议不写。 */
+    val muxPadding: Boolean = false,
+    /** 阻断 UDP 443，让浏览器退回 TCP，避免 QUIC 走另一条路径。默认关闭。 */
+    val blockQuic: Boolean = false,
+    /** 使用节点里已有的端口范围。没有范围时不编造，编造会连不上。 */
+    val portHop: Boolean = false,
 )
 
 @Serializable

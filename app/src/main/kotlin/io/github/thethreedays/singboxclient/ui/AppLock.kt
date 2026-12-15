@@ -10,7 +10,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -36,11 +39,12 @@ private const val AUTHENTICATORS =
 @Composable
 fun AppLock(
     enabled: Boolean,
+    onDuress: (String) -> Boolean = { false },
     content: @Composable () -> Unit,
 ) {
     var unlocked by rememberSaveable(enabled) { mutableStateOf(!enabled) }
     if (!unlocked) {
-        LockPanel(onUnlocked = { unlocked = true })
+        LockPanel(onUnlocked = { unlocked = true }, onDuress = onDuress)
     } else {
         content()
     }
@@ -75,7 +79,7 @@ fun ProtectWindow(secret: Boolean) {
 }
 
 @Composable
-private fun LockPanel(onUnlocked: () -> Unit, title: String = "航道已锁定") {
+private fun LockPanel(onUnlocked: () -> Unit, title: String = "航道已锁定", onDuress: (String) -> Boolean = { false }) {
     val activity = LocalContext.current as FragmentActivity
     Column(
         modifier = Modifier.fillMaxSize().padding(24.dp),
@@ -86,6 +90,14 @@ private fun LockPanel(onUnlocked: () -> Unit, title: String = "航道已锁定")
         Text("使用生物识别或设备密码。不接受较弱的指纹等级。")
         Button(onClick = { promptUnlock(activity, onUnlocked) }) {
             Text("解锁")
+        }
+        var duress by rememberSaveable { mutableStateOf(false) }
+        var pin by rememberSaveable { mutableStateOf("") }
+        if (duress) {
+            OutlinedTextField(pin, { pin = it.filter(Char::isDigit).take(12) }, label = { Text("胁迫密码") }, visualTransformation = PasswordVisualTransformation())
+            Button(onClick = { if (!onDuress(pin)) pin = "" }) { Text("确认") }
+        } else {
+            TextButton(onClick = { duress = true }) { Text("胁迫密码") }
         }
     }
     LaunchedEffect(Unit) {

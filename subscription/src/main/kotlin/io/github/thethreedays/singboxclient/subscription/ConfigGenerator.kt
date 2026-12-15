@@ -42,6 +42,14 @@ object ConfigGenerator {
         add(settings.utlsFingerprint)
         add(settings.ech.toString())
         add(settings.postQuantum.toString())
+        add(settings.splitDns.toString())
+        add(settings.domesticDohIp)
+        add(settings.domesticDohName)
+        add(settings.tlsFragment.toString())
+        add(settings.recordFragment.toString())
+        add(settings.muxPadding.toString())
+        add(settings.blockQuic.toString())
+        add(settings.portHop.toString())
         add(probeInterval)
         ruleSets.forEach {
             add(it.tag)
@@ -81,18 +89,19 @@ object ConfigGenerator {
             selected != null -> selected
             else -> nodes.first().tag
         }
+        val split = splitDnsActive(settings, ruleSets)
         val root = buildJsonObject {
             put("log", buildJsonObject {
                 // warn 而不是 debug：核心的 debug 日志会带上拨号目标，没有排障开关之前不打开。
                 put("level", "warn")
                 put("timestamp", true)
             })
-            put("dns", dns(settings))
+            put("dns", dns(settings, split))
             put("inbounds", buildJsonArray { add(tunInbound()) })
-            put("outbounds", outbounds(nodes, groups, defaultTag, ruleSets.any { it.outbound == "direct" }, detours, settings, probeInterval))
+            put("outbounds", outbounds(nodes, groups, defaultTag, ruleSets.any { it.outbound == "direct" } || split, detours, settings, probeInterval))
             val endpointList = endpoints(nodes, detours)
             if (endpointList.isNotEmpty()) put("endpoints", endpointList)
-            put("route", route(ruleSets))
+            put("route", route(ruleSets, settings.blockQuic))
             if (ruleSets.any { it.localPath == null }) {
                 // 没有远程规则集时不落 cache.db。有 .srs 时才记住下载结果，避免每次启动都重新拉。
                 // 不把 DNS 和 FakeIP 写进这个文件：那是访问历史，不该留在磁盘上。
@@ -132,11 +141,28 @@ object ConfigGenerator {
         put("endpoint_independent_nat", true)
     }
 
-    private fun dns(settings: UserSettings): JsonObject = buildJsonObject {
+    private fun splitDnsActive(settings: UserSettings, ruleSets: List<BinaryRuleSet>): Boolean {
+        if (!settings.splitDns) return false
+        if (!domesticDohAllowed(settings.domesticDohIp, settings.domesticDohName)) return false
+        // 规则必须在本地。没有 geosite-cn 就无法把两边的查询分开，这时保持原来的境外 DoH。
+        return ruleSets.any { it.tag == "geosite-cn" && it.localPath != null }
+    }
+
+    private fun domesticDohAllowed(ip: String, name: String): Boolean {
+        if (!ip.matches(Regex("^[0-9.]+$"))) return false
+        if (name.any { it.isWhitespace() || it == '/' || it == '@' }) return false
+        return name.isNotBlank() && !name.contains("://")
+    }
+
+    private fun dns(settings: UserSettings, split: Boolean): JsonObject = buildJsonObject {
         put("servers", buildJsonArray {
-            add(doh("doh-cloudflare", "1.1.1.1", "cloudflare-dns.com"))
+            add(doh("doh-cloudflare", "1.1.1.1", "cloudflare-dns.com", if (split) "proxy" else null))
             if (settings.dnsRace) {
-                add(doh("doh-quad9", "9.9.9.9", "dns.quad9.net"))
+                add(doh("doh-quad9", "9.9.9.9", "dns.quad9.net", if (split) "proxy" else null))
+            }
+            if (split) {
+                // 国内解析只经 direct。查询先在本地按规则集分类，国内解析器看不到其余域名。
+                add(doh("doh-cn", settings.domesticDohIp, settings.domesticDohName, "direct"))
             }
             if (settings.fakeIp) {
                 add(buildJsonObject {
@@ -147,7 +173,7 @@ object ConfigGenerator {
                 })
             }
         })
-        put("rules", dnsRules(settings))
+        put("rules", dnsRules(settings, split))
         put("final", "doh-cloudflare")
         // prefer_ipv4 仍会解析 AAAA，只是优先用 IPv4。关掉 IPv6 解析并不能代替把 ::/0 送进隧道。
         put("strategy", "prefer_ipv4")
@@ -158,7 +184,7 @@ object ConfigGenerator {
         })
     }
 
-    private fun doh(tag: String, ip: String, serverName: String): JsonObject = buildJsonObject {
+    private fun doh(tag: String, ip: String, serverName: String, detour: String?): JsonObject = buildJsonObject {
         put("type", "https")
         put("tag", tag)
         // 用 IP 而不是域名，避免为了解析 DNS 服务器本身再发一次明文查询。
@@ -166,6 +192,7 @@ object ConfigGenerator {
         put("server", ip)
         put("server_port", 443)
         put("path", "/dns-query")
+        detour?.let { put("detour", it) }
         put("tls", buildJsonObject {
             put("enabled", true)
             put("server_name", serverName)
@@ -173,7 +200,7 @@ object ConfigGenerator {
         })
     }
 
-    private fun dnsRules(settings: UserSettings): JsonArray = buildJsonArray {
+    private fun dnsRules(settings: UserSettings, split: Boolean): JsonArray = buildJsonArray {
         if (settings.fakeIp) {
             // A/AAAA 直接给 FakeIP，不再打到上游。其他类型（HTTPS、TXT）继续走下面的 DoH。
             add(buildJsonObject {
@@ -183,6 +210,14 @@ object ConfigGenerator {
                 })
                 put("action", "route")
                 put("server", "fakeip")
+            })
+        }
+        if (split) {
+            // 放在竞速前面。匹配到的查询只问国内 DoH，不再参加境外那两条竞速。
+            add(buildJsonObject {
+                put("rule_set", "geosite-cn")
+                put("action", "route")
+                put("server", "doh-cn")
             })
         }
         if (settings.dnsRace) {
@@ -321,7 +356,15 @@ object ConfigGenerator {
                 put("method", node.method ?: "aes-256-gcm")
                 put("password", node.secret)
             }
-            Protocols.TROJAN, Protocols.HYSTERIA2 -> put("password", node.secret)
+            Protocols.TROJAN -> put("password", node.secret)
+            Protocols.HYSTERIA2 -> {
+                put("password", node.secret)
+                val hop = node.hopPorts
+                if (settings.portHop && hop != null) {
+                    // 单端口仍保留。跳跃范围来自节点自己的分享链接，不替用户猜一段端口。
+                    put("server_ports", buildJsonArray { add(hop) })
+                }
+            }
             Protocols.TUIC -> {
                 put("uuid", node.secret.substringBefore(':'))
                 put("password", node.secret.substringAfter(':', ""))
@@ -339,6 +382,14 @@ object ConfigGenerator {
         }
         if (node.tls || node.protocol == Protocols.TROJAN || node.protocol == Protocols.HYSTERIA2 || node.protocol == Protocols.TUIC) {
             put("tls", tls(node, settings))
+        }
+        if (settings.muxPadding && node.protocol in MUX_PROTOCOLS) {
+            // 填充只在用户打开后加到 TCP 代理。Hysteria2 / TUIC 是 QUIC，多路复用字段对它们没有意义。
+            put("multiplex", buildJsonObject {
+                put("enabled", true)
+                put("protocol", "h2mux")
+                put("padding", true)
+            })
         }
         transport(node)?.let { put("transport", it) }
     }
@@ -378,6 +429,14 @@ object ConfigGenerator {
                 // 不写死 ECH 配置。核心会向我们的 DoH 查 HTTPS 记录。默认关闭，见 UserSettings。
                 put("ech", buildJsonObject { put("enabled", true) })
             }
+            if (node.protocol != Protocols.HYSTERIA2 && node.protocol != Protocols.TUIC) {
+                // 分片会改变 ClientHello 的外形。默认关闭，打开后部分服务器会拒连。
+                if (settings.tlsFragment) {
+                    put("fragment", true)
+                    put("fragment_fallback_delay", "500ms")
+                }
+                if (settings.recordFragment) put("record_fragment", true)
+            }
         }
     }
 
@@ -402,7 +461,7 @@ object ConfigGenerator {
         }
     }
 
-    private fun route(ruleSets: List<BinaryRuleSet>): JsonObject = buildJsonObject {
+    private fun route(ruleSets: List<BinaryRuleSet>, blockQuic: Boolean): JsonObject = buildJsonObject {
         put("rules", buildJsonArray {
             add(buildJsonObject { put("action", "sniff") })
             // 端口 53 和 dns_address 都交给核心，系统解析器看不到查询。
@@ -410,6 +469,15 @@ object ConfigGenerator {
                 put("protocol", "dns")
                 put("action", "hijack-dns")
             })
+            if (blockQuic) {
+                // UDP 443 是 HTTP/3。拦掉之后浏览器改走 TCP，路由和 TCP 代理保持同一条路。DNS 是 53，不受影响。
+                add(buildJsonObject {
+                    put("network", "udp")
+                    put("port", 443)
+                    put("action", "route")
+                    put("outbound", "block")
+                })
+            }
             ruleSets.forEach { ruleSet ->
                 add(buildJsonObject {
                     put("rule_set", ruleSet.tag)
@@ -443,6 +511,8 @@ object ConfigGenerator {
         put("auto_detect_interface", true)
         put("override_android_vpn", false)
     }
+
+    private val MUX_PROTOCOLS = setOf(Protocols.VLESS, Protocols.VMESS, Protocols.TROJAN, Protocols.SHADOWSOCKS)
 }
 
 /**

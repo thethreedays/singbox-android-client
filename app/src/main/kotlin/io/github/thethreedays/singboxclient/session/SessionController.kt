@@ -104,6 +104,9 @@ class SessionController(
     val logHub: LogHub get() = logs
     val trafficDays get() = trafficHistory.recent
     private val leakState = MutableStateFlow<String?>(null)
+    private var lockdownState = io.github.thethreedays.singboxclient.core.LockdownState(false, false)
+    private var captivePortal = false
+    private var integrityWarnings: List<String> = emptyList()
     val leakReport: StateFlow<String?> = leakState
 
     init {
@@ -358,6 +361,102 @@ class SessionController(
     }
 
     fun setPowerSaver(enabled: Boolean) = updateBook { it.copy(powerSaver = enabled) }
+
+    fun setSplitDns(enabled: Boolean) {
+        if (enabled && snapshot.ruleSets.none { it.tag == "geosite-cn" && it.fileName != null }) {
+            message("先添加并下载中国大陆域名规则集，两边的查询才能分开")
+            return
+        }
+        scope.launch { mutate { it.copy(settings = it.settings.copy(splitDns = enabled)) } }
+    }
+
+    fun setEvasion(fragment: Boolean, record: Boolean, padding: Boolean, quic: Boolean, hop: Boolean) {
+        scope.launch {
+            mutate {
+                it.copy(
+                    settings = it.settings.copy(
+                        tlsFragment = fragment,
+                        recordFragment = record,
+                        muxPadding = padding,
+                        blockQuic = quic,
+                        portHop = hop,
+                    ),
+                )
+            }
+        }
+    }
+
+    fun setDuressPin(pin: String) {
+        if (!io.github.thethreedays.singboxclient.core.DuressPin.acceptable(pin)) {
+            message("胁迫密码是 6 到 12 位数字")
+            return
+        }
+        val salt = io.github.thethreedays.singboxclient.core.DuressPin.newSalt()
+        val hash = io.github.thethreedays.singboxclient.core.DuressPin.hash(pin.toCharArray(), salt)
+        updateBook { it.copy(duressSalt = salt.toHex(), duressHash = hash.toHex()) }
+        message("胁迫密码已保存。输对它会清除数据，不会解锁")
+    }
+
+    fun submitDuress(pin: String): Boolean {
+        val salt = book.duressSalt.fromHex() ?: return false
+        val hash = book.duressHash.fromHex() ?: return false
+        val chars = pin.toCharArray()
+        val matched = try {
+            io.github.thethreedays.singboxclient.core.DuressPin.matches(chars, salt, hash)
+        } finally {
+            chars.fill('\u0000')
+        }
+        if (!matched) return false
+        panicWipe()
+        return true
+    }
+
+    fun panicWipe() {
+        scope.launch {
+            if (TunnelRuntime.state.value.status == EngineStatus.Started || TunnelRuntime.state.value.status == EngineStatus.Starting) {
+                disconnect()
+            }
+            withContext(Dispatchers.IO) {
+                store.wipe()
+                rules.clear()
+            }
+            book = ProfileBook()
+            panel = null
+            panelSubscribeUrl = null
+            publish()
+            message("本机的订阅、密钥和流量记录已清除")
+        }
+    }
+
+    fun refreshSecurity() {
+        val resolver = appContext.contentResolver
+        val alwaysOn = android.provider.Settings.Secure.getString(resolver, "always_on_vpn_app")
+        val lockdown = android.provider.Settings.Secure.getString(resolver, "always_on_vpn_lockdown")
+        lockdownState = io.github.thethreedays.singboxclient.core.VpnLockdown.assess(alwaysOn, lockdown, appContext.packageName)
+        captivePortal = portalPresent()
+        integrityWarnings = io.github.thethreedays.singboxclient.core.Integrity.warnings(collectIntegrity()).map { it.detail }
+        publish()
+    }
+
+    fun openPortal() {
+        val manager = appContext.getSystemService(android.net.ConnectivityManager::class.java) ?: return
+        val network = manager.allNetworks.firstOrNull { candidate ->
+            val caps = manager.getNetworkCapabilities(candidate) ?: return@firstOrNull false
+            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
+        }
+        if (network == null) {
+            message("没有发现需要登录的网络")
+            return
+        }
+        // 系统门户界面绑定到这块物理网络。其余流量仍在隧道里。
+        // 这个方法在部分 SDK 存根里被标成隐藏，所以用反射调用，失败就让用户自己打开设置。
+        val opened = runCatching {
+            android.net.ConnectivityManager::class.java
+                .getMethod("startCaptivePortalApp", android.net.Network::class.java)
+                .invoke(manager, network)
+        }.isSuccess
+        if (!opened) message("请到系统设置里登录这个网络")
+    }
 
     fun setTls(fingerprint: String, ech: Boolean, postQuantum: Boolean) {
         if (fingerprint !in io.github.thethreedays.singboxclient.subscription.Protocols.FINGERPRINTS) return
@@ -982,6 +1081,17 @@ class SessionController(
             utlsFingerprint = snapshot.settings.utlsFingerprint,
             ech = snapshot.settings.ech,
             postQuantum = snapshot.settings.postQuantum,
+            splitDns = snapshot.settings.splitDns,
+            tlsFragment = snapshot.settings.tlsFragment,
+            recordFragment = snapshot.settings.recordFragment,
+            muxPadding = snapshot.settings.muxPadding,
+            blockQuic = snapshot.settings.blockQuic,
+            portHop = snapshot.settings.portHop,
+            duressSet = book.duressHash.isNotBlank(),
+            alwaysOn = lockdownState.alwaysOn,
+            blockWithoutVpn = lockdownState.blockWithoutVpn,
+            captivePortal = captivePortal,
+            integrityWarnings = integrityWarnings,
             leakExitUrl = book.leakExitUrl,
             leakStunHost = book.leakStunHost,
             leakStunPort = book.leakStunPort,
@@ -1025,6 +1135,59 @@ class SessionController(
         rememberSecrets()
     }
 
+    private fun portalPresent(): Boolean {
+        val manager = appContext.getSystemService(android.net.ConnectivityManager::class.java) ?: return false
+        return manager.allNetworks.any { network ->
+            val caps = manager.getNetworkCapabilities(network) ?: return@any false
+            io.github.thethreedays.singboxclient.core.CaptivePortal.affected(
+                buildSet {
+                    if (caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)) add("CAPTIVE_PORTAL")
+                },
+            )
+        }
+    }
+
+    private fun collectIntegrity(): io.github.thethreedays.singboxclient.core.IntegrityEvidence {
+        val actual = runCatching { signingSha256() }.getOrDefault("")
+        val maps = runCatching { java.io.File("/proc/self/maps").readText() }.getOrDefault("")
+        val su = listOf("/system/bin/su", "/system/xbin/su", "/sbin/su").filter { java.io.File(it).exists() }
+        val packages = runCatching {
+            appContext.packageManager.getInstalledPackages(0).map { it.packageName }
+        }.getOrDefault(emptyList())
+        return io.github.thethreedays.singboxclient.core.IntegrityEvidence(
+            expectedCertSha256 = io.github.thethreedays.singboxclient.BuildConfig.SIGNING_SHA256,
+            actualCertSha256 = actual,
+            buildTags = android.os.Build.TAGS.orEmpty(),
+            suPaths = su,
+            installedPackages = packages,
+            mapsText = maps,
+        )
+    }
+
+    private fun signingSha256(): String {
+        val info = if (android.os.Build.VERSION.SDK_INT >= 28) {
+            appContext.packageManager.getPackageInfo(
+                appContext.packageName,
+                android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES,
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            appContext.packageManager.getPackageInfo(
+                appContext.packageName,
+                android.content.pm.PackageManager.GET_SIGNATURES,
+            )
+        }
+        val signatures = if (android.os.Build.VERSION.SDK_INT >= 28) {
+            info.signingInfo?.apkContentsSigners
+        } else {
+            @Suppress("DEPRECATION")
+            info.signatures
+        }
+        val encoded = signatures?.firstOrNull()?.toByteArray() ?: return ""
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(encoded)
+        return digest.toHex()
+    }
+
     private fun message(text: String) {
         states.update { it.copy(message = text) }
     }
@@ -1038,4 +1201,13 @@ class SessionController(
         is SSLException -> "证书校验失败"
         else -> "导入失败"
     }
+}
+
+private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
+
+private fun String.fromHex(): ByteArray? {
+    if (length % 2 != 0 || isEmpty()) return null
+    return runCatching {
+        ByteArray(length / 2) { index -> substring(index * 2, index * 2 + 2).toInt(16).toByte() }
+    }.getOrNull()
 }
