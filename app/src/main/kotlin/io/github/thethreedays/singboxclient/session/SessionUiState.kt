@@ -1,0 +1,43 @@
+package io.github.thethreedays.singboxclient.session
+
+import androidx.compose.runtime.Immutable
+import io.github.thethreedays.singboxclient.core.EngineStatus
+
+/**
+ * 界面行是不可变的，而且不含密钥。列表用 [NodeRow.id] 做稳定 key，
+ * 延迟数字变化时 Compose 只重组那一行，不会把整表当成新数据。
+ * 不按延迟重排，避免测试过程中行的位置来回跳。
+ */
+@Immutable
+data class NodeRow(
+    val id: String,
+    val name: String,
+    val protocol: String,
+    val endpoint: String,
+    val latencyLabel: String,
+    val selected: Boolean,
+)
+
+@Immutable
+data class SubscriptionRow(
+    val id: String,
+    val name: String,
+    val detail: String,
+    val remote: Boolean,
+)
+
+data class SessionUiState(
+    val busy: Boolean = false,
+    val testing: Boolean = false,
+    val message: String? = null,
+    val libboxLinked: Boolean = false,
+    val status: EngineStatus = EngineStatus.Stopped,
+    val statusDetail: String? = null,
+    val autoSelect: Boolean = false,
+    val selectedNodeId: String? = null,
+    val recommendedName: String? = null,
+    val fakeIp: Boolean = false,
+    val dnsRace: Boolean = true,
+    val nodes: List<NodeRow> = emptyList(),
+    val subscriptions: List<SubscriptionRow> = emptyList(),
+)

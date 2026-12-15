@@ -1,0 +1,88 @@
+package io.github.thethreedays.singboxclient.ui
+
+import android.content.Intent
+import android.provider.Settings
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import io.github.thethreedays.singboxclient.core.CoreLimits
+import io.github.thethreedays.singboxclient.core.SingBoxPin
+import io.github.thethreedays.singboxclient.session.SessionUiState
+
+@Composable
+fun SettingsScreen(
+    state: SessionUiState,
+    onFakeIp: (Boolean) -> Unit,
+    onDnsRace: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val memoryMb = CoreLimits.OOM_LIMIT_BYTES / (1024 * 1024)
+    Column(
+        modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text("设置", style = MaterialTheme.typography.headlineSmall)
+        Text("核心 sing-box ${SingBoxPin.VERSION}。内存软上限 $memoryMb MiB。")
+        Text(
+            "这些默认是开着的，而且没有开关：全隧道、DNS 劫持、加密 DNS、IPv6 进隧道、" +
+                "订阅加密存储、禁止明文日志和禁止备份。速度不能换掉它们。",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        ToggleRow(
+            title = "FakeIP",
+            detail = "默认关闭。打开后域名先答成保留地址，少一次真实解析；配错路由时应用会拿着假地址往外连。",
+            checked = state.fakeIp,
+            onCheckedChange = onFakeIp,
+        )
+        ToggleRow(
+            title = "DNS 竞速",
+            detail = "两条 DoH 同时问，谁先给出可用答案用谁。两条都加密，所以默认开启。",
+            checked = state.dnsRace,
+            onCheckedChange = onDnsRace,
+        )
+        Button(
+            onClick = {
+                context.startActivity(Intent(Settings.ACTION_VPN_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text("打开系统 VPN 设置")
+        }
+        Text(
+            "请在系统里打开“始终开启的 VPN”，并打开“封锁没有 VPN 的连接”。" +
+                "应用能做的是不留旁路；真正的断网保护要系统锁定模式一起才完整。",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    }
+}
+
+@Composable
+private fun ToggleRow(
+    title: String,
+    detail: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(detail, style = MaterialTheme.typography.bodySmall)
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}

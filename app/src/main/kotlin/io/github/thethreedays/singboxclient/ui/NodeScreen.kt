@@ -1,0 +1,88 @@
+package io.github.thethreedays.singboxclient.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import io.github.thethreedays.singboxclient.session.AUTO_NODE_ID
+import io.github.thethreedays.singboxclient.session.SessionUiState
+
+@Composable
+fun NodeScreen(
+    state: SessionUiState,
+    onSelect: (String) -> Unit,
+    onTest: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+            Text("节点", style = MaterialTheme.typography.headlineSmall)
+            Button(onClick = onTest, enabled = state.nodes.isNotEmpty() && !state.testing) {
+                Text(if (state.testing) "测试中" else "测试延迟")
+            }
+        }
+        if (state.nodes.isEmpty()) {
+            Text("导入订阅后，节点会出现在这里。")
+        } else {
+            LazyColumn(
+                contentPadding = PaddingValues(bottom = 24.dp),
+            ) {
+                item(key = AUTO_NODE_ID, contentType = "auto") {
+                    NodeLine(
+                        title = "自动选择",
+                        subtitle = state.recommendedName?.let { "推荐 $it" } ?: "按平滑延迟选择，并避免来回切换",
+                        latency = "",
+                        selected = state.autoSelect,
+                        onClick = { onSelect(AUTO_NODE_ID) },
+                    )
+                }
+                items(state.nodes, key = { it.id }, contentType = { "node" }) { node ->
+                    NodeLine(
+                        title = node.name,
+                        subtitle = "${node.protocol}  ${node.endpoint}",
+                        latency = node.latencyLabel,
+                        selected = node.selected,
+                        onClick = { onSelect(node.id) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NodeLine(
+    title: String,
+    subtitle: String,
+    latency: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = onClick)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall)
+        }
+        if (latency.isNotEmpty()) {
+            Text(latency, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+}

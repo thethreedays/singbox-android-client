@@ -1,1 +1,70 @@
-# singbox-android-client
+# 航道
+
+一个开源的 Android 机场客户端骨架。数据面使用 [sing-box](https://github.com/SagerNet/sing-box) **1.14.9** 的官方 `libbox`，界面是 Kotlin 和 Jetpack Compose。许可证是 GPL-3.0。
+
+这是第一版骨架，不是可以代替现有客户端的完整产品。没有把 `libbox.aar` 放进仓库：Release 里没有单独、可核验的 AAR。构建方法在 [docs/构建libbox.md](docs/构建libbox.md)。代码从哪里读起，写在 [docs/架构说明.md](docs/架构说明.md)。
+
+仓库里没有示例订阅，也不要把真实订阅地址或节点密钥提交进来。
+
+## 安全默认
+
+安全优先于速度。下面这些从第一天就是开着的，设置里没有关闭开关：
+
+- 全隧道。IPv4 和 IPv6 的默认路由都进 TUN，不提供应用绕过。
+- DNS 劫持，上游是 DoH，证书校验开着。
+- 订阅和生成出的配置用 Android Keystore 加密，不参与备份。
+- 只拉取 HTTPS 订阅，不信任用户额外安装的证书。
+- 不写明文密钥日志，不接入统计或崩溃上报。
+
+FakeIP 默认关闭。DNS 竞速（两条 DoH 同时问）默认开启，因为两条都是加密的。系统里还需要打开「始终开启的 VPN」和「封锁没有 VPN 的连接」，应用自己做不到进程被杀掉之后的锁定。
+
+## 构建
+
+需要 JDK 21 和 Android SDK 35。
+
+```bash
+export ANDROID_HOME=/path/to/android-sdk
+./gradlew test assembleDebug
+```
+
+调试 APK 在 `app/build/outputs/apk/debug/`。没有 AAR 时也能编过。单元测试覆盖订阅解析、配置里的安全字段、去重和延迟算法，不需要设备。
+
+GitHub Actions 同样会跑 `test` 和 `assembleDebug`。
+
+链入核心：
+
+```bash
+export JAVA_HOME=/path/to/jdk-17
+export ANDROID_HOME=/path/to/android-sdk
+./scripts/build-libbox.sh
+./gradlew assembleDebug
+```
+
+`build_libbox` 要求 OpenJDK 17 和 NDK 28.0.13004108。细节见 [docs/构建libbox.md](docs/构建libbox.md)。
+
+## 已经能用
+
+- 工程可以编出 debug APK。
+- 从 HTTPS 链接或剪贴板导入订阅。能解析 sing-box JSON、Base64 的 v2ray 分享链接（vless、vmess、trojan、ss、hysteria2、tuic），以及 Clash YAML 里的 `proxies` 段。
+- 节点去重、按订阅增量更新、ETag / If-Modified-Since。
+- 节点列表、手动选择、自动选择、有界并发的延迟测试和平滑。
+- 按安全默认生成 sing-box 1.14 配置，并缓存结果。
+- 订阅和配置加密后存在本机。
+- VPN 服务、全隧道策略、libbox 适配代码已经接上。有 AAR 时走官方核心的 URLTest 和 TUN；没有 AAR 时连接会失败并说明原因。
+
+## 还是骨架
+
+- 没有 AAR 就不会真正转发流量。
+- 核心没运行时，延迟测试是 TCP 握手，不是协议握手。
+- 没有规则集管理界面。生成器只接受 `.srs`，默认一份都不带，避免把全隧道拆开。
+- 没有按应用分流。这是故意的。
+- 没有后台自动更新订阅。
+- 没有发布签名。
+
+## 模块
+
+`:app` 界面，`:tunnel` VPN 服务，`:storage` 加密存储，`:subscription` 解析和配置，`:core-api` 与 Android 无关的合同和算法，`:core-stub` / `:core-libbox` 两种引擎实现。阅读顺序写在架构说明里。
+
+## 许可证
+
+GPL-3.0。全文见 [LICENSE](LICENSE)。libbox 来自同样是 GPL 的 sing-box，只通过官方标签构建，不把别人的客户端代码抄进来。
