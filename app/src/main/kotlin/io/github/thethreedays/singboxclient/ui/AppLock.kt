@@ -8,9 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -87,15 +85,19 @@ private fun LockPanel(onUnlocked: () -> Unit, title: String = "航道已锁定",
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(title, style = MaterialTheme.typography.headlineSmall)
-        Text("使用生物识别或设备密码。不接受较弱的指纹等级。")
-        Button(onClick = { promptUnlock(activity, onUnlocked) }) {
-            Text("解锁")
-        }
+        SupportText("使用生物识别或设备密码。不接受较弱的指纹等级。")
+        PrimaryButton("解锁") { promptUnlock(activity, onUnlocked) }
         var duress by rememberSaveable { mutableStateOf(false) }
         var pin by rememberSaveable { mutableStateOf("") }
         if (duress) {
-            OutlinedTextField(pin, { pin = it.filter(Char::isDigit).take(12) }, label = { Text("胁迫密码") }, visualTransformation = PasswordVisualTransformation())
-            Button(onClick = { if (!onDuress(pin)) pin = "" }) { Text("确认") }
+            InputField(
+                pin,
+                { pin = it.filter(Char::isDigit).take(12) },
+                label = "胁迫密码",
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+            )
+            PrimaryButton("确认") { if (!onDuress(pin)) pin = "" }
         } else {
             TextButton(onClick = { duress = true }) { Text("胁迫密码") }
         }

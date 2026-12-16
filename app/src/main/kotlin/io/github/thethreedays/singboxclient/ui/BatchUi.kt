@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package io.github.thethreedays.singboxclient.ui
 
 import android.Manifest
@@ -13,6 +15,8 @@ import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,10 +28,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -61,41 +64,49 @@ fun LeakScreen(session: SessionController, state: SessionUiState, modifier: Modi
     val report by session.leakReport.collectAsStateWithLifecycle()
     var exitUrl by remember(state.leakExitUrl) { mutableStateOf(state.leakExitUrl) }
     var stun by remember(state.leakStunHost) { mutableStateOf(state.leakStunHost) }
-    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(
+        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        BackButton(onBack)
         Text(tx("泄漏自检", "Leak check"), style = MaterialTheme.typography.headlineSmall)
-        Text(tx(
+        SupportText(tx(
             "检测会发出一次 HTTPS GET，没有 Cookie，也没有账号。STUN 只发一条没有用户名的 Binding。对方看到的是隧道出口 IP。请先连接。",
             "The check sends one HTTPS GET with no cookie and one STUN Binding with no username. The server sees the tunnel exit IP. Connect first.",
         ))
-        Button(onClick = onBack) { Text(tx("返回", "Back")) }
-        Button(onClick = session::checkLeaks, modifier = Modifier.fillMaxWidth()) { Text(tx("开始检测", "Run check")) }
-        report?.let { Text(it) }
-        OutlinedTextField(exitUrl, { exitUrl = it }, label = { Text(tx("出口 IP 地址", "Exit IP URL")) }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(stun, { stun = it }, label = { Text("STUN") }, modifier = Modifier.fillMaxWidth())
-        Button(onClick = { session.setLeakEndpoints(exitUrl, stun, state.leakStunPort) }) { Text(tx("保存端点", "Save endpoints")) }
+        PrimaryButton(tx("开始检测", "Run check"), onClick = session::checkLeaks)
+        report?.let { Notice(it) }
+        InputField(exitUrl, { exitUrl = it }, label = tx("出口 IP 地址", "Exit IP URL"), singleLine = true)
+        InputField(stun, { stun = it }, label = "STUN", singleLine = true)
+        TonalButton(tx("保存端点", "Save endpoints")) { session.setLeakEndpoints(exitUrl, stun, state.leakStunPort) }
     }
 }
 
 @Composable
 fun ChainScreen(state: SessionUiState, session: SessionController, modifier: Modifier, onBack: () -> Unit) {
-    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(
+        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        BackButton(onBack)
         Text(tx("链式代理", "Chain"), style = MaterialTheme.typography.headlineSmall)
-        Text(tx(
+        SupportText(tx(
             "上面是靠近手机的入口，下面是出口。每一跳都能看到下一跳的服务器地址。少于两跳时不写 detour。",
             "Top is the hop closest to the phone. Each hop can see the next server. Fewer than two hops does not set detour.",
         ))
-        Button(onClick = onBack) { Text(tx("返回", "Back")) }
-        state.chain.forEachIndexed { index, id ->
-            val name = state.nodes.firstOrNull { it.id == id }?.name ?: id.take(8)
-            Text("${index + 1}. $name")
-        }
-        state.nodes.forEach { node ->
-            Button(onClick = { session.setChain(state.chain + node.id) }, modifier = Modifier.fillMaxWidth()) {
-                Text(tx("加入 ${node.name}", "Add ${node.name}"))
+        if (state.chain.isNotEmpty()) {
+            GroupCard(contentPadding = PaddingValues(16.dp)) {
+                state.chain.forEachIndexed { index, id ->
+                    val name = state.nodes.firstOrNull { it.id == id }?.name ?: id.take(8)
+                    Text("${index + 1}. $name", style = MaterialTheme.typography.titleMedium)
+                }
             }
         }
-        Button(onClick = { session.setChain(state.chain.dropLast(1)) }) { Text(tx("去掉最后一跳", "Remove last")) }
-        Button(onClick = { session.setChain(emptyList()) }) { Text(tx("清空", "Clear")) }
+        state.nodes.forEach { node ->
+            TonalButton(tx("加入 ${node.name}", "Add ${node.name}")) { session.setChain(state.chain + node.id) }
+        }
+        TonalButton(tx("去掉最后一跳", "Remove last")) { session.setChain(state.chain.dropLast(1)) }
+        TonalButton(tx("清空", "Clear")) { session.setChain(emptyList()) }
     }
 }
 
@@ -103,51 +114,62 @@ fun ChainScreen(state: SessionUiState, session: SessionController, modifier: Mod
 fun GroupScreen(state: SessionUiState, session: SessionController, modifier: Modifier, onBack: () -> Unit) {
     var kind by remember { mutableStateOf(PolicyGroup.URLTEST) }
     var picked by remember { mutableStateOf(setOf<String>()) }
-    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(
+        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        BackButton(onBack)
         Text(tx("策略组", "Policy groups"), style = MaterialTheme.typography.headlineSmall)
-        Text(tx(
+        SupportText(tx(
             "自动选最快用 urltest。故障转移是按顺序的 selector，测通的第一个作为默认。负载均衡在 sing-box 1.14.9 里没有对应出站，只会保存，不会写进配置。",
             "Fastest uses urltest. Fallback is an ordered selector. Load balance is not a sing-box 1.14.9 outbound, so it is stored and not written into the config.",
         ))
-        Button(onClick = onBack) { Text(tx("返回", "Back")) }
         state.groups.forEach { group ->
-            Text("${group.name} · ${group.kind} · ${group.members}")
-            Button(onClick = { session.removeGroup(group.id) }) { Text(tx("删除", "Delete")) }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(PolicyGroup.URLTEST to "urltest", PolicyGroup.FALLBACK to "fallback", PolicyGroup.LOAD_BALANCE to "balance").forEach { (value, label) ->
-                FilterChip(selected = kind == value, onClick = { kind = value }, label = { Text(label) })
+            GroupCard(contentPadding = PaddingValues(16.dp)) {
+                Text("${group.name} · ${group.kind} · ${group.members}", style = MaterialTheme.typography.titleMedium)
+                TextButton(onClick = { session.removeGroup(group.id) }) { Text(tx("删除", "Delete")) }
             }
         }
-        state.nodes.forEach { node ->
-            FilterChip(selected = node.id in picked, onClick = {
-                picked = if (node.id in picked) picked - node.id else picked + node.id
-            }, label = { Text(node.name) })
+        ChoiceFlow(
+            listOf(PolicyGroup.URLTEST to "urltest", PolicyGroup.FALLBACK to "fallback", PolicyGroup.LOAD_BALANCE to "balance"),
+            kind,
+        ) { kind = it }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            state.nodes.forEach { node ->
+                SoftChip(node.name, node.id in picked) {
+                    picked = if (node.id in picked) picked - node.id else picked + node.id
+                }
+            }
         }
-        Button(onClick = {
+        PrimaryButton(tx("添加组", "Add group")) {
             val id = UUID.randomUUID().toString().replace("-", "").take(16)
             session.saveGroup(PolicyGroup(id, kind, kind, picked.toList()))
             picked = emptySet()
-        }) { Text(tx("添加组", "Add group")) }
+        }
     }
 }
 
 @Composable
 fun ProfileScreen(state: SessionUiState, session: SessionController, modifier: Modifier, onBack: () -> Unit) {
     var name by remember { mutableStateOf("") }
-    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(
+        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        BackButton(onBack)
         Text(tx("配置", "Profiles"), style = MaterialTheme.typography.headlineSmall)
-        Text(tx("每份配置有自己的订阅、节点、规则和隧道开关。切换时如果隧道开着会先断开。", "Each profile has its own subscriptions, nodes, rules and tunnel settings. Switching disconnects an active tunnel."))
-        Button(onClick = onBack) { Text(tx("返回", "Back")) }
+        SupportText(tx("每份配置有自己的订阅、节点、规则和隧道开关。切换时如果隧道开着会先断开。", "Each profile has its own subscriptions, nodes, rules and tunnel settings. Switching disconnects an active tunnel."))
         state.profiles.forEach { profile ->
-            Text(if (profile.active) "● ${profile.name}" else profile.name)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { session.switchProfile(profile.id) }) { Text(tx("使用", "Use")) }
-                Button(onClick = { session.deleteProfile(profile.id) }) { Text(tx("删除", "Delete")) }
+            GroupCard(contentPadding = PaddingValues(16.dp)) {
+                Text(if (profile.active) "● ${profile.name}" else profile.name, style = MaterialTheme.typography.titleMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { session.switchProfile(profile.id) }) { Text(tx("使用", "Use")) }
+                    TextButton(onClick = { session.deleteProfile(profile.id) }) { Text(tx("删除", "Delete")) }
+                }
             }
         }
-        OutlinedTextField(name, { name = it }, label = { Text(tx("新配置名称", "New profile")) }, modifier = Modifier.fillMaxWidth())
-        Button(onClick = { session.addProfile(name); name = "" }) { Text(tx("添加", "Add")) }
+        InputField(name, { name = it }, label = tx("新配置名称", "New profile"), singleLine = true)
+        PrimaryButton(tx("添加", "Add")) { session.addProfile(name); name = "" }
     }
 }
 
@@ -170,29 +192,30 @@ fun BackupScreen(session: SessionController, modifier: Modifier, onBack: () -> U
         session.importBackupFile(password, bytes)
         password = ""
     }
-    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(
+        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        BackButton(onBack)
         Text(tx("加密备份", "Encrypted backup"), style = MaterialTheme.typography.headlineSmall)
-        Text(tx(
+        SupportText(tx(
             "用你的密码做 Argon2id，再用 AES-GCM 加密。文件由系统文件选择器保存，应用不上传。备份含节点密钥，不含面板令牌和流量历史。规则集文件要重新下载。",
             "Argon2id derives the key and AES-GCM encrypts the file. The system file picker stores it. The app does not upload it. Node secrets are included. Panel tokens and traffic history are not.",
         ))
-        Button(onClick = onBack) { Text(tx("返回", "Back")) }
-        OutlinedTextField(
+        InputField(
             password,
             { password = it },
-            label = { Text(tx("密码，至少 8 位", "Password, at least 8 characters")) },
+            label = tx("密码，至少 8 位", "Password, at least 8 characters"),
+            singleLine = true,
             visualTransformation = PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            modifier = Modifier.fillMaxWidth(),
         )
-        Button(onClick = {
+        PrimaryButton(tx("导出", "Export")) {
             val chars = password.toCharArray()
             pending = session.exportBackup(chars)
             export.launch("hangxian-backup.hxb")
-        }, modifier = Modifier.fillMaxWidth()) { Text(tx("导出", "Export")) }
-        Button(onClick = { import.launch(arrayOf("application/octet-stream", "*/*")) }, modifier = Modifier.fillMaxWidth()) {
-            Text(tx("导入", "Import"))
         }
+        TonalButton(tx("导入", "Import")) { import.launch(arrayOf("application/octet-stream", "*/*")) }
     }
 }
 
@@ -201,14 +224,16 @@ fun NodeEditor(session: SessionController, existing: String?, modifier: Modifier
     val initial = remember(existing) { existing?.let(session::draft) ?: NodeDraft() }
     var draft by remember(existing) { mutableStateOf(initial) }
     var error by remember { mutableStateOf<String?>(null) }
-    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(
+        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        BackButton(onBack)
         Text(tx("编辑节点", "Edit node"), style = MaterialTheme.typography.headlineSmall)
-        Button(onClick = onBack) { Text(tx("返回", "Back")) }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(Protocols.VLESS, Protocols.TROJAN, Protocols.HYSTERIA2, Protocols.TUIC, Protocols.SHADOWSOCKS, Protocols.WIREGUARD).forEach { protocol ->
-                FilterChip(selected = draft.protocol == protocol, onClick = { draft = draft.copy(protocol = protocol) }, label = { Text(protocol) })
-            }
-        }
+        ChoiceFlow(
+            listOf(Protocols.VLESS, Protocols.TROJAN, Protocols.HYSTERIA2, Protocols.TUIC, Protocols.SHADOWSOCKS, Protocols.WIREGUARD).map { it to it },
+            draft.protocol,
+        ) { draft = draft.copy(protocol = it) }
         field(draft.name, tx("名称", "Name")) { draft = draft.copy(name = it) }
         field(draft.server, tx("服务器", "Server")) { draft = draft.copy(server = it) }
         field(draft.port, tx("端口", "Port")) { draft = draft.copy(port = it) }
@@ -218,7 +243,7 @@ fun NodeEditor(session: SessionController, existing: String?, modifier: Modifier
         if (draft.protocol == Protocols.TUIC) field(draft.password, tx("密码", "Password")) { draft = draft.copy(password = it) }
         if (draft.protocol == Protocols.SHADOWSOCKS) field(draft.method, tx("加密", "Method")) { draft = draft.copy(method = it) }
         if (draft.protocol == Protocols.VLESS) {
-            FilterChip(selected = draft.reality, onClick = { draft = draft.copy(reality = !draft.reality) }, label = { Text("Reality") })
+            SoftChip("Reality", draft.reality) { draft = draft.copy(reality = !draft.reality) }
             if (draft.reality) {
                 field(draft.realityPublicKey, tx("公钥", "Public key")) { draft = draft.copy(realityPublicKey = it) }
                 field(draft.realityShortId, "short id") { draft = draft.copy(realityShortId = it) }
@@ -231,33 +256,33 @@ fun NodeEditor(session: SessionController, existing: String?, modifier: Modifier
             field(draft.preSharedKey, tx("预共享密钥，可空", "Pre-shared key, optional")) { draft = draft.copy(preSharedKey = it) }
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Button(onClick = {
+        PrimaryButton(tx("保存", "Save")) {
             val problems = ManualNode.problems(draft)
             if (problems.isNotEmpty()) error = problems.first()
             else {
                 session.saveManual(draft, existing)
                 onBack()
             }
-        }, modifier = Modifier.fillMaxWidth()) { Text(tx("保存", "Save")) }
+        }
     }
 }
 
 @Composable
 private fun field(value: String, label: String, onChange: (String) -> Unit) {
-    OutlinedTextField(value, onChange, label = { Text(label) }, modifier = Modifier.fillMaxWidth())
+    InputField(value, onChange, label = label, singleLine = true)
 }
 
 @Composable
 fun QrShare(session: SessionController, nodeId: String, modifier: Modifier, onBack: () -> Unit) {
     var show by remember { mutableStateOf(false) }
     val link = remember(nodeId) { session.shareLink(nodeId) }
-    Column(modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        BackButton(onBack)
         Text(tx("分享节点", "Share node"), style = MaterialTheme.typography.headlineSmall)
-        Button(onClick = onBack) { Text(tx("返回", "Back")) }
         if (link == null) {
-            Text(tx("这个协议没有分享链接。", "This protocol has no share link."))
+            SupportText(tx("这个协议没有分享链接。", "This protocol has no share link."))
         } else if (!show) {
-            Button(onClick = { show = true }) { Text(tx("显示二维码", "Show QR")) }
+            PrimaryButton(tx("显示二维码", "Show QR")) { show = true }
         }
     }
     if (show && link != null) {
@@ -289,12 +314,12 @@ fun QrScan(onText: (String) -> Unit, onBack: () -> Unit) {
         mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
     }
     val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
-    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        BackButton(onBack)
         Text(tx("扫描二维码", "Scan QR"), style = MaterialTheme.typography.headlineSmall)
-        Text(tx("解码在本机完成，图像不会上传。", "Decoding stays on this device. The image is not uploaded."))
-        Button(onClick = onBack) { Text(tx("返回", "Back")) }
+        SupportText(tx("解码在本机完成，图像不会上传。", "Decoding stays on this device. The image is not uploaded."))
         if (!granted) {
-            Button(onClick = { request.launch(Manifest.permission.CAMERA) }) { Text(tx("允许相机", "Allow camera")) }
+            PrimaryButton(tx("允许相机", "Allow camera")) { request.launch(Manifest.permission.CAMERA) }
         } else {
             CameraPreview(onText)
         }
@@ -360,31 +385,5 @@ private fun decodeFrame(image: ImageProxy): String? {
 @Composable
 fun TrafficHistoryList(session: SessionController, state: SessionUiState, modifier: Modifier) {
     val days by session.trafficDays.collectAsStateWithLifecycle()
-    if (days.isEmpty()) return
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(tx("最近几天", "Recent days"), style = MaterialTheme.typography.titleMedium)
-        days.forEach { (day, nodes) ->
-            val up = nodes.values.sumOf { it.up }
-            val down = nodes.values.sumOf { it.down }
-            Text("$day  ↑ ${formatBytes(up)}  ↓ ${formatBytes(down)}")
-            nodes.entries.take(3).forEach { (id, amount) ->
-                val name = state.nodes.firstOrNull { it.id == id }?.name ?: tx("其他", "Other")
-                Text("  $name  ↑ ${formatBytes(amount.up)} ↓ ${formatBytes(amount.down)}", style = MaterialTheme.typography.bodySmall)
-            }
-        }
-    }
-}
-
-@Suppress("unused")
-private fun formatBytes(bytes: Long): String {
-    if (bytes < 1024) return "$bytes B"
-    val units = arrayOf("KiB", "MiB", "GiB")
-    var value = bytes.toDouble()
-    var unit = "B"
-    for (name in units) {
-        value /= 1024.0
-        unit = name
-        if (value < 1024) break
-    }
-    return String.format("%.1f %s", value, unit)
+    HistorySection(days, state.nodes, modifier)
 }
