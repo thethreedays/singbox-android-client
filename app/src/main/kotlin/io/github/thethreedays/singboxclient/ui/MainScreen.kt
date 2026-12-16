@@ -6,16 +6,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -63,35 +62,14 @@ fun MainScreen(session: SessionController) {
     BoxWithConstraints {
     val wide = maxWidth >= 600.dp
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbar) },
         bottomBar = {
-            if (!wide) {
-                NavigationBar {
-                    Tab.entries.forEachIndexed { index, item ->
-                        NavigationBarItem(
-                            selected = tabIndex == index,
-                            onClick = { tabIndex = index },
-                            icon = { Icon(tabIcon(item), contentDescription = tabLabel(item)) },
-                            label = { Text(tabLabel(item)) },
-                        )
-                    }
-                }
-            }
+            if (!wide) TabBar(tabIndex) { tabIndex = it }
         },
     ) { padding ->
         Row(Modifier.padding(padding).fillMaxSize()) {
-        if (wide) {
-            NavigationRail(Modifier.width(88.dp)) {
-                Tab.entries.forEachIndexed { index, item ->
-                    NavigationRailItem(
-                        selected = tabIndex == index,
-                        onClick = { tabIndex = index },
-                        icon = { Icon(tabIcon(item), contentDescription = tabLabel(item)) },
-                        label = { Text(tabLabel(item)) },
-                    )
-                }
-            }
-        }
+        if (wide) TabRail(tabIndex) { tabIndex = it }
         val modifier = Modifier.weight(1f)
         when {
             editingNode != null -> NodeEditor(session, editingNode, modifier) { editingNode = null }
@@ -114,10 +92,7 @@ fun MainScreen(session: SessionController) {
                 SubscriptionScreen(state, session, modifier)
             }
             tab == Tab.Nodes -> NodeScreen(state, session::select, session::testLatency, onEdit = { editingNode = it }, onFavorite = session::toggleFavorite, modifier = modifier)
-            tab == Tab.Traffic -> Column(modifier) {
-                TrafficScreen(session, state.trafficAvailable, Modifier.weight(1f))
-                TrafficHistoryList(session, state, Modifier.padding(16.dp))
-            }
+            tab == Tab.Traffic -> TrafficScreen(session, state, modifier)
             tab == Tab.More -> MoreScreen(state, session, onOpenSettings = { showSettings = true }, modifier = modifier)
         }
         }
@@ -136,10 +111,64 @@ private fun tabLabel(tab: Tab): String = when (tab) {
 }
 
 @Composable
+internal fun TabBar(selected: Int, onSelect: (Int) -> Unit) {
+    Column {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        NavigationBar(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        ) {
+            Tab.entries.forEachIndexed { index, item ->
+                NavigationBarItem(
+                    selected = selected == index,
+                    onClick = { onSelect(index) },
+                    icon = { Icon(tabIcon(item), contentDescription = tabLabel(item)) },
+                    label = { Text(tabLabel(item)) },
+                    colors = navColors(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun TabRail(selected: Int, onSelect: (Int) -> Unit) {
+    NavigationRail(
+        modifier = Modifier.width(88.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Tab.entries.forEachIndexed { index, item ->
+            NavigationRailItem(
+                selected = selected == index,
+                onClick = { onSelect(index) },
+                icon = { Icon(tabIcon(item), contentDescription = tabLabel(item)) },
+                label = { Text(tabLabel(item)) },
+                colors = NavigationRailItemDefaults.colors(
+                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun navColors() = NavigationBarItemDefaults.colors(
+    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+    selectedTextColor = MaterialTheme.colorScheme.primary,
+    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+)
+
+@Composable
 private fun tabIcon(tab: Tab) = when (tab) {
-    Tab.Home -> Icons.Filled.Home
-    Tab.Subscriptions -> Icons.Filled.Info
-    Tab.Nodes -> Icons.Filled.Check
-    Tab.Traffic -> Icons.Filled.Info
-    Tab.More -> Icons.Filled.Settings
+    Tab.Home -> HangxianIcons.Home
+    Tab.Subscriptions -> HangxianIcons.Subscriptions
+    Tab.Nodes -> HangxianIcons.Nodes
+    Tab.Traffic -> HangxianIcons.Traffic
+    Tab.More -> HangxianIcons.More
 }

@@ -4,6 +4,7 @@ import android.content.Intent
 import androidx.fragment.app.FragmentActivity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,16 +14,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
@@ -31,11 +31,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.thethreedays.singboxclient.core.LiveConnection
 import io.github.thethreedays.singboxclient.core.LogLevel
+import io.github.thethreedays.singboxclient.core.LogRecord
+import io.github.thethreedays.singboxclient.core.TrafficLedger
 import io.github.thethreedays.singboxclient.core.TrafficSample
+import io.github.thethreedays.singboxclient.session.NodeRow
 import io.github.thethreedays.singboxclient.session.SessionController
 import io.github.thethreedays.singboxclient.session.SessionUiState
 import io.github.thethreedays.singboxclient.subscription.RuleSetPresets
-import io.github.thethreedays.singboxclient.ui.tx
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.sample
@@ -70,105 +72,244 @@ fun MoreScreen(
                 page = "menu"
             },
         ) { page = "menu" }
-        else -> Column(
-            modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        else -> {
+            val shareable = state.nodes.take(8)
+            MoreMenu(
+                entries = listOf(
+                    tx("日志", "Logs") to { page = "logs" },
+                    tx("规则集", "Rule sets") to { page = "rules" },
+                    tx("机场面板", "Panel") to { page = "panel" },
+                    tx("安全", "Security") to { page = "security" },
+                    tx("性能", "Performance") to { page = "speed" },
+                    tx("日常", "Daily") to { page = "daily" },
+                    tx("泄漏自检", "Leak check") to { page = "leak" },
+                    tx("链式代理", "Chain") to { page = "chain" },
+                    tx("策略组", "Groups") to { page = "groups" },
+                    tx("多配置", "Profiles") to { page = "profiles" },
+                    tx("手动添加节点", "Add node") to { editing = null; page = "editor" },
+                    tx("扫描二维码", "Scan QR") to { page = "scan" },
+                    tx("加密备份", "Encrypted backup") to { page = "backup" },
+                    tx("设置", "Settings") to onOpenSettings,
+                ),
+                shareNames = shareable.map { tx("分享 ${it.name}", "Share ${it.name}") },
+                onShare = { index ->
+                    shareId = shareable[index].id
+                    page = "share"
+                },
+                modifier = modifier,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun MoreMenu(
+    entries: List<Pair<String, () -> Unit>>,
+    shareNames: List<String>,
+    onShare: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(tx("更多", "More"), style = MaterialTheme.typography.headlineSmall)
+        MenuGroup(entries)
+        if (shareNames.isNotEmpty()) {
+            MenuGroup(shareNames.mapIndexed { index, name -> name to { onShare(index) } })
+        }
+    }
+}
+
+@Composable
+fun TrafficScreen(session: SessionController, state: SessionUiState, modifier: Modifier = Modifier) {
+    // 流量一秒钟变一次。单独收集，不放进整个界面状态，否则首页和节点列表也会跟着重组。
+    val traffic by session.traffic.collectAsStateWithLifecycle()
+    val connections by session.liveConnections.collectAsStateWithLifecycle()
+    ProtectWindow(secret = true)
+    TrafficPage(
+        traffic = traffic,
+        connections = connections,
+        trafficAvailable = state.trafficAvailable,
+        onClose = session::closeLiveConnection,
+        history = { TrafficHistoryList(session, state, Modifier) },
+        modifier = modifier,
+    )
+}
+
+@Composable
+internal fun TrafficPage(
+    traffic: TrafficSample,
+    connections: List<LiveConnection>,
+    trafficAvailable: Boolean,
+    onClose: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    history: @Composable () -> Unit = {},
+) {
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Text("流量", style = MaterialTheme.typography.headlineSmall)
+        }
+        item { SpeedCard(traffic) }
+        if (!trafficAvailable) {
+            item { SupportText("没有链接 libbox 时这里没有实时数据。不会去建一个空隧道凑数。") }
+        }
+        items(connections, key = { it.id }) { connection ->
+            ConnectionRow(connection) { onClose(connection.id) }
+        }
+        item { history() }
+    }
+}
+
+@Composable
+private fun SpeedCard(sample: TrafficSample) {
+    GroupCard(contentPadding = PaddingValues(16.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            SpeedFigure("↑", formatRate(sample.upBytesPerSec), MaterialTheme.colorScheme.primary, Modifier.weight(1f))
+            SpeedFigure("↓", formatRate(sample.downBytesPerSec), MaterialTheme.colorScheme.secondary, Modifier.weight(1f))
+        }
+        Text(
+            "累计 ↑ ${formatBytes(sample.upTotal)}  ↓ ${formatBytes(sample.downTotal)}",
+            modifier = Modifier.padding(top = 12.dp),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun SpeedFigure(mark: String, value: String, color: androidx.compose.ui.graphics.Color, modifier: Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(mark, style = MaterialTheme.typography.titleMedium, color = color)
+        Text(value, style = MaterialTheme.typography.titleLarge)
+    }
+}
+
+@Composable
+private fun ConnectionRow(connection: LiveConnection, onClose: () -> Unit) {
+    GroupCard {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("更多", style = MaterialTheme.typography.headlineSmall)
-            Button(onClick = { page = "logs" }, modifier = Modifier.fillMaxWidth()) { Text(tx("日志", "Logs")) }
-            Button(onClick = { page = "rules" }, modifier = Modifier.fillMaxWidth()) { Text(tx("规则集", "Rule sets")) }
-            Button(onClick = { page = "panel" }, modifier = Modifier.fillMaxWidth()) { Text(tx("机场面板", "Panel")) }
-            Button(onClick = { page = "security" }, modifier = Modifier.fillMaxWidth()) { Text(tx("安全", "Security")) }
-            Button(onClick = { page = "speed" }, modifier = Modifier.fillMaxWidth()) { Text(tx("性能", "Performance")) }
-            Button(onClick = { page = "daily" }, modifier = Modifier.fillMaxWidth()) { Text(tx("日常", "Daily")) }
-            Button(onClick = { page = "leak" }, modifier = Modifier.fillMaxWidth()) { Text(tx("泄漏自检", "Leak check")) }
-            Button(onClick = { page = "chain" }, modifier = Modifier.fillMaxWidth()) { Text(tx("链式代理", "Chain")) }
-            Button(onClick = { page = "groups" }, modifier = Modifier.fillMaxWidth()) { Text(tx("策略组", "Groups")) }
-            Button(onClick = { page = "profiles" }, modifier = Modifier.fillMaxWidth()) { Text(tx("多配置", "Profiles")) }
-            Button(onClick = { editing = null; page = "editor" }, modifier = Modifier.fillMaxWidth()) { Text(tx("手动添加节点", "Add node")) }
-            Button(onClick = { page = "scan" }, modifier = Modifier.fillMaxWidth()) { Text(tx("扫描二维码", "Scan QR")) }
-            Button(onClick = { page = "backup" }, modifier = Modifier.fillMaxWidth()) { Text(tx("加密备份", "Encrypted backup")) }
-            Button(onClick = onOpenSettings, modifier = Modifier.fillMaxWidth()) { Text(tx("设置", "Settings")) }
-            state.nodes.take(8).forEach { node ->
-                Button(onClick = { shareId = node.id; page = "share" }, modifier = Modifier.fillMaxWidth()) {
-                    Text(tx("分享 ${node.name}", "Share ${node.name}"))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("${connection.network} · ${connection.outbound}", style = MaterialTheme.typography.titleSmall)
+                Text(connection.destination, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            TextButton(onClick = onClose) { Text("关闭") }
+        }
+    }
+}
+
+@Composable
+internal fun HistorySection(
+    days: List<Pair<Long, Map<String, TrafficLedger.Counter>>>,
+    nodes: List<NodeRow>,
+    modifier: Modifier = Modifier,
+) {
+    if (days.isEmpty()) return
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(tx("最近几天", "Recent days"), style = MaterialTheme.typography.titleMedium)
+        GroupCard(contentPadding = PaddingValues(16.dp)) {
+            days.forEach { (day, amounts) ->
+                val up = amounts.values.sumOf { it.up }
+                val down = amounts.values.sumOf { it.down }
+                Text("$day  ↑ ${formatBytes(up)}  ↓ ${formatBytes(down)}", style = MaterialTheme.typography.titleSmall)
+                amounts.entries.take(3).forEach { (id, amount) ->
+                    val name = nodes.firstOrNull { it.id == id }?.name ?: tx("其他", "Other")
+                    Text(
+                        "  $name  ↑ ${formatBytes(amount.up)} ↓ ${formatBytes(amount.down)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }
     }
 }
 
-@Composable
-fun TrafficScreen(session: SessionController, trafficAvailable: Boolean, modifier: Modifier = Modifier) {
-    // 流量一秒钟变一次。单独收集，不放进整个界面状态，否则首页和节点列表也会跟着重组。
-    val traffic by session.traffic.collectAsStateWithLifecycle()
-    val connections by session.liveConnections.collectAsStateWithLifecycle()
-    ProtectWindow(secret = true)
-    Column(modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("流量", style = MaterialTheme.typography.headlineSmall)
-        Text(speedLine(traffic))
-        if (!trafficAvailable) {
-            Text("没有链接 libbox 时这里没有实时数据。不会去建一个空隧道凑数。")
-        }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(connections, key = { it.id }) { connection ->
-                ConnectionRow(connection) { session.closeLiveConnection(connection.id) }
-            }
-        }
-    }
-}
+private fun formatRate(bytesPerSec: Long): String = "${formatBytes(bytesPerSec)}/s"
 
-@Composable
-private fun ConnectionRow(connection: LiveConnection, onClose: () -> Unit) {
-    Column {
-        Text("${connection.network} · ${connection.outbound}", style = MaterialTheme.typography.titleSmall)
-        Text(connection.destination, style = MaterialTheme.typography.bodySmall)
-        Button(onClick = onClose) { Text("关闭") }
+internal fun formatBytes(bytes: Long): String {
+    if (bytes < 1024) return "$bytes B"
+    val units = arrayOf("KiB", "MiB", "GiB")
+    var value = bytes.toDouble()
+    var unit = "B"
+    for (name in units) {
+        value /= 1024.0
+        unit = name
+        if (value < 1024) break
     }
-}
-
-private fun speedLine(sample: TrafficSample): String {
-    return "↑ ${formatRate(sample.upBytesPerSec)}  ↓ ${formatRate(sample.downBytesPerSec)}\n" +
-        "累计 ↑ ${formatBytes(sample.upTotal)}  ↓ ${formatBytes(sample.downTotal)}"
+    return String.format("%.1f %s", value, unit)
 }
 
 @OptIn(FlowPreview::class)
 @Composable
 private fun LogScreen(session: SessionController, locked: Boolean, modifier: Modifier, onBack: () -> Unit) {
     SecretGate(locked) {
-        var level by remember { mutableStateOf(LogLevel.DEBUG) }
-        var query by remember { mutableStateOf("") }
         val records by remember(session) {
             session.logHub.revision.sample(150).map { session.logHub.snapshot() }
         }.collectAsStateWithLifecycle(session.logHub.snapshot())
-        val shown = records.filter { it.level >= level && (query.isBlank() || it.message.contains(query, ignoreCase = true)) }
         val context = LocalContext.current
-        Column(modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("日志", style = MaterialTheme.typography.headlineSmall)
-            Text("只在内存里。导出的也是脱敏之后的文本。")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                LogLevel.entries.forEach { item ->
-                    FilterChip(selected = level == item, onClick = { level = item }, label = { Text(item.name) })
+        LogPage(
+            records = records,
+            onBack = onBack,
+            onClear = { session.logHub.clear() },
+            onExport = { level, query ->
+                val share = {
+                    val text = session.logHub.export(level, query)
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+                    context.startActivity(Intent.createChooser(send, "导出日志"))
                 }
-            }
-            OutlinedTextField(query, { query = it }, label = { Text("搜索") }, modifier = Modifier.fillMaxWidth())
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onBack) { Text("返回") }
-                Button(onClick = { session.logHub.clear() }) { Text("清空") }
-                Button(onClick = {
-                    val share = {
-                        val text = session.logHub.export(level, query)
-                        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
-                        context.startActivity(Intent.createChooser(send, "导出日志"))
-                    }
-                    val activity = context as? FragmentActivity
-                    if (locked && activity != null) promptUnlock(activity, share) else share()
-                }) { Text("导出") }
-            }
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                items(shown, key = { it.id }) { record ->
-                    Text("${record.level.name} ${record.source} ${record.message}", style = MaterialTheme.typography.bodySmall)
-                }
+                val activity = context as? FragmentActivity
+                if (locked && activity != null) promptUnlock(activity, share) else share()
+            },
+            modifier = modifier,
+        )
+    }
+}
+
+@Composable
+internal fun LogPage(
+    records: List<LogRecord>,
+    onBack: () -> Unit,
+    onClear: () -> Unit,
+    onExport: (LogLevel, String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var level by remember { mutableStateOf(LogLevel.DEBUG) }
+    var query by remember { mutableStateOf("") }
+    val shown = records.filter { it.level >= level && (query.isBlank() || it.message.contains(query, ignoreCase = true)) }
+    Column(modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        BackButton(onBack)
+        Text("日志", style = MaterialTheme.typography.headlineSmall)
+        SupportText("只在内存里。导出的也是脱敏之后的文本。")
+        SegmentedChoices(
+            options = LogLevel.entries.map { it.name to it.name },
+            selected = level.name,
+            onSelect = { name -> level = LogLevel.entries.first { it.name == name } },
+        )
+        InputField(query, { query = it }, label = "搜索", singleLine = true)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TonalButton("清空", Modifier.weight(1f), onClick = onClear)
+            PrimaryButton("导出", Modifier.weight(1f)) { onExport(level, query) }
+        }
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(shown, key = { it.id }) { record ->
+                Text(
+                    "${record.level.name} ${record.source} ${record.message}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = when (record.level) {
+                        LogLevel.ERROR -> MaterialTheme.colorScheme.error
+                        LogLevel.WARN -> MaterialTheme.colorScheme.tertiary
+                        LogLevel.DEBUG -> MaterialTheme.colorScheme.onSurfaceVariant
+                        LogLevel.INFO -> MaterialTheme.colorScheme.onSurface
+                    },
+                )
             }
         }
     }
@@ -184,45 +325,34 @@ private fun RuleSetScreen(
     var url by remember { mutableStateOf("") }
     var outbound by remember { mutableStateOf("proxy") }
     var pin by remember { mutableStateOf("") }
+    val choices = ruleOutbounds(state)
     Column(
-        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        BackButton(onBack)
         Text("规则集", style = MaterialTheme.typography.headlineSmall)
-        Text("建议不会自动启用。直连只在你添加之后生效，而且流量仍然先进入隧道。")
-        Button(onClick = onBack) { Text("返回") }
+        SupportText("建议不会自动启用。直连只在你添加之后生效，而且流量仍然先进入隧道。")
         state.ruleSets.forEach { item ->
-            Text(item.title, style = MaterialTheme.typography.titleMedium)
-            Text("${outboundLabel(item.outbound, state)} · ${item.detail}")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ruleOutbounds(state).forEach { (value, label) ->
-                    FilterChip(
-                        selected = item.outbound == value,
-                        onClick = { session.setRuleOutbound(item.id, value) },
-                        label = { Text(label) },
-                    )
-                }
+            GroupCard(contentPadding = PaddingValues(16.dp)) {
+                Text(item.title, style = MaterialTheme.typography.titleMedium)
+                Text("${outboundLabel(item.outbound, state)} · ${item.detail}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                ChoiceFlow(choices, item.outbound) { session.setRuleOutbound(item.id, it) }
+                TextButton(onClick = { session.removeRuleSet(item.id) }) { Text("删除") }
             }
-            Button(onClick = { session.removeRuleSet(item.id) }) { Text("删除") }
         }
-        Text("建议", style = MaterialTheme.typography.titleMedium)
+        SectionLabel("建议")
         RuleSetPresets.all.forEachIndexed { index, preset ->
-            Button(onClick = { session.addPreset(index) }, modifier = Modifier.fillMaxWidth()) {
-                Text("添加${preset.title}（${outboundLabel(preset.outbound, state)}）")
-            }
+            TonalButton("添加${preset.title}（${outboundLabel(preset.outbound, state)}）") { session.addPreset(index) }
         }
-        OutlinedTextField(url, { url = it }, label = { Text("HTTPS .srs 地址") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(pin, { pin = it }, label = { Text("SHA-256（可空，添加后会记下实际值）") }, modifier = Modifier.fillMaxWidth())
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ruleOutbounds(state).forEach { (value, label) ->
-                FilterChip(selected = outbound == value, onClick = { outbound = value }, label = { Text(label) })
-            }
-        }
-        Button(onClick = {
+        InputField(url, { url = it }, label = "HTTPS .srs 地址", singleLine = true)
+        InputField(pin, { pin = it }, label = "SHA-256（可空，添加后会记下实际值）", singleLine = true)
+        ChoiceFlow(choices, outbound) { outbound = it }
+        PrimaryButton("添加并下载") {
             session.addRuleSet(url, outbound, title = "", tag = "", pin = pin)
             url = ""
             pin = ""
-        }, modifier = Modifier.fillMaxWidth()) { Text("添加并下载") }
+        }
     }
 }
 
@@ -239,38 +369,37 @@ private fun PanelScreen(
         var email by remember { mutableStateOf("") }
         var password by remember { mutableStateOf("") }
         Column(
-            modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            BackButton(onBack)
             Text("机场面板", style = MaterialTheme.typography.headlineSmall)
-            Text("目前对接 V2Board 和 Xboard。令牌加密保存，密码只用于这一次登录。")
-            Button(onClick = onBack) { Text("返回") }
+            SupportText("目前对接 V2Board 和 Xboard。令牌加密保存，密码只用于这一次登录。")
             if (state.panelEmail != null) {
-                Text(state.panelEmail)
-                Text(state.panelPlan ?: "套餐未知")
-                Text(state.panelUsage ?: "流量未知")
-                Button(onClick = session::importPanelSubscription, modifier = Modifier.fillMaxWidth()) { Text("导入订阅") }
-                Button(onClick = session::openPanelSite, modifier = Modifier.fillMaxWidth()) { Text(tx("在浏览器里续费", "Renew in the browser")) }
-                state.panelNotices.forEach { notice -> Text(notice) }
-                Button(onClick = session::logoutPanel, modifier = Modifier.fillMaxWidth()) { Text("退出") }
+                GroupCard(contentPadding = PaddingValues(16.dp)) {
+                    Text(state.panelEmail, style = MaterialTheme.typography.titleMedium)
+                    Text(state.panelPlan ?: "套餐未知", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(state.panelUsage ?: "流量未知", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    state.panelNotices.forEach { notice -> Text(notice) }
+                }
+                PrimaryButton("导入订阅", onClick = session::importPanelSubscription)
+                TonalButton(tx("在浏览器里续费", "Renew in the browser"), onClick = session::openPanelSite)
+                DangerButton("退出", onClick = session::logoutPanel)
             } else {
-                OutlinedTextField(base, { base = it }, label = { Text("面板地址") }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(email, { email = it }, label = { Text("邮箱") }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(
+                InputField(base, { base = it }, label = "面板地址", singleLine = true)
+                InputField(email, { email = it }, label = "邮箱", singleLine = true)
+                InputField(
                     password,
                     { password = it },
-                    label = { Text("密码") },
+                    label = "密码",
+                    singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    modifier = Modifier.fillMaxWidth(),
                 )
-                Button(
-                    onClick = {
-                        session.loginPanel(base, email, password)
-                        password = ""
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("登录") }
+                PrimaryButton("登录") {
+                    session.loginPanel(base, email, password)
+                    password = ""
+                }
             }
         }
     }
@@ -285,19 +414,4 @@ private fun outboundLabel(value: String, state: SessionUiState): String = when (
     "block" -> "拦截"
     "proxy" -> "代理"
     else -> state.groups.firstOrNull { "g-" + it.id.take(14) == value }?.name ?: value
-}
-
-private fun formatRate(bytesPerSec: Long): String = "${formatBytes(bytesPerSec)}/s"
-
-private fun formatBytes(bytes: Long): String {
-    if (bytes < 1024) return "$bytes B"
-    val units = arrayOf("KiB", "MiB", "GiB")
-    var value = bytes.toDouble()
-    var unit = "B"
-    for (name in units) {
-        value /= 1024.0
-        unit = name
-        if (value < 1024) break
-    }
-    return String.format("%.1f %s", value, unit)
 }
