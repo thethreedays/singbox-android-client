@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -75,22 +76,28 @@ fun MoreScreen(
         else -> {
             val shareable = state.nodes.take(8)
             MoreMenu(
-                entries = listOf(
-                    tx("日志", "Logs") to { page = "logs" },
-                    tx("规则集", "Rule sets") to { page = "rules" },
-                    tx("机场面板", "Panel") to { page = "panel" },
-                    tx("安全", "Security") to { page = "security" },
-                    tx("性能", "Performance") to { page = "speed" },
-                    tx("日常", "Daily") to { page = "daily" },
-                    tx("泄漏自检", "Leak check") to { page = "leak" },
-                    tx("链式代理", "Chain") to { page = "chain" },
-                    tx("策略组", "Groups") to { page = "groups" },
-                    tx("多配置", "Profiles") to { page = "profiles" },
-                    tx("手动添加节点", "Add node") to { editing = null; page = "editor" },
-                    tx("扫描二维码", "Scan QR") to { page = "scan" },
-                    tx("加密备份", "Encrypted backup") to { page = "backup" },
-                    tx("设置", "Settings") to onOpenSettings,
+                groups = listOf(
+                    tx("记录", "Records") to listOf(
+                        tx("日志", "Logs") to { page = "logs" },
+                        tx("规则集", "Rule sets") to { page = "rules" },
+                    ),
+                    tx("检查", "Checks") to listOf(
+                        tx("机场面板", "Panel") to { page = "panel" },
+                        tx("安全", "Security") to { page = "security" },
+                        tx("性能", "Performance") to { page = "speed" },
+                        tx("日常", "Daily") to { page = "daily" },
+                        tx("泄漏自检", "Leak check") to { page = "leak" },
+                    ),
+                    tx("配置", "Setup") to listOf(
+                        tx("链式代理", "Chain") to { page = "chain" },
+                        tx("策略组", "Groups") to { page = "groups" },
+                        tx("多配置", "Profiles") to { page = "profiles" },
+                        tx("手动添加节点", "Add node") to { editing = null; page = "editor" },
+                        tx("扫描二维码", "Scan QR") to { page = "scan" },
+                        tx("加密备份", "Encrypted backup") to { page = "backup" },
+                    ),
                 ),
+                settings = tx("设置", "Settings") to onOpenSettings,
                 shareNames = shareable.map { tx("分享 ${it.name}", "Share ${it.name}") },
                 onShare = { index ->
                     shareId = shareable[index].id
@@ -104,18 +111,25 @@ fun MoreScreen(
 
 @Composable
 internal fun MoreMenu(
-    entries: List<Pair<String, () -> Unit>>,
+    groups: List<Pair<String, List<Pair<String, () -> Unit>>>>,
+    settings: Pair<String, () -> Unit>,
     shareNames: List<String>,
     onShare: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(tx("更多", "More"), style = MaterialTheme.typography.headlineSmall)
-        MenuGroup(entries)
+        groups.forEach { (title, entries) ->
+            SectionLabel(title)
+            MenuGroup(entries)
+        }
+        SectionLabel(tx("应用", "App"))
+        MenuGroup(listOf(settings))
         if (shareNames.isNotEmpty()) {
+            SectionLabel(tx("分享", "Share"))
             MenuGroup(shareNames.mapIndexed { index, name -> name to { onShare(index) } })
         }
     }
@@ -152,7 +166,7 @@ internal fun TrafficPage(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            Text("流量", style = MaterialTheme.typography.headlineSmall)
+            Text(tx("流量", "Traffic"), style = MaterialTheme.typography.headlineSmall)
         }
         item { SpeedCard(traffic) }
         if (!trafficAvailable) {
@@ -167,40 +181,55 @@ internal fun TrafficPage(
 
 @Composable
 private fun SpeedCard(sample: TrafficSample) {
-    GroupCard(contentPadding = PaddingValues(16.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            SpeedFigure("↑", formatRate(sample.upBytesPerSec), MaterialTheme.colorScheme.primary, Modifier.weight(1f))
-            SpeedFigure("↓", formatRate(sample.downBytesPerSec), MaterialTheme.colorScheme.secondary, Modifier.weight(1f))
+    GroupCard(contentPadding = PaddingValues(12.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SpeedFigure("↑  " + tx("上行", "Up"), formatRate(sample.upBytesPerSec), Modifier.weight(1f))
+            SpeedFigure("↓  " + tx("下行", "Down"), formatRate(sample.downBytesPerSec), Modifier.weight(1f))
         }
-        Text(
-            "累计 ↑ ${formatBytes(sample.upTotal)}  ↓ ${formatBytes(sample.downTotal)}",
-            modifier = Modifier.padding(top = 12.dp),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Row(
+            Modifier.fillMaxWidth().padding(top = 12.dp, start = 4.dp, end = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(tx("累计", "Total"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                "↑ ${formatBytes(sample.upTotal)}     ↓ ${formatBytes(sample.downTotal)}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
 @Composable
-private fun SpeedFigure(mark: String, value: String, color: androidx.compose.ui.graphics.Color, modifier: Modifier) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(mark, style = MaterialTheme.typography.titleMedium, color = color)
-        Text(value, style = MaterialTheme.typography.titleLarge)
+private fun SpeedFigure(label: String, value: String, modifier: Modifier) {
+    Surface(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(value, style = MaterialTheme.typography.headlineSmall)
+        }
     }
 }
 
 @Composable
 private fun ConnectionRow(connection: LiveConnection, onClose: () -> Unit) {
-    GroupCard {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("${connection.network} · ${connection.outbound}", style = MaterialTheme.typography.titleSmall)
-                Text(connection.destination, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(tx("当前连接", "Current connection"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        GroupCard {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("${connection.network} · ${connection.outbound}", style = MaterialTheme.typography.titleSmall)
+                    Text(connection.destination, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                TextButton(onClick = onClose) { Text(tx("关闭", "Close")) }
             }
-            TextButton(onClick = onClose) { Text("关闭") }
         }
     }
 }
@@ -286,30 +315,32 @@ internal fun LogPage(
     val shown = records.filter { it.level >= level && (query.isBlank() || it.message.contains(query, ignoreCase = true)) }
     Column(modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         BackButton(onBack)
-        Text("日志", style = MaterialTheme.typography.headlineSmall)
-        SupportText("只在内存里。导出的也是脱敏之后的文本。")
+        Text(tx("日志", "Logs"), style = MaterialTheme.typography.headlineSmall)
+        SupportText(tx("只在内存里。导出的也是脱敏之后的文本。", "Kept in memory only. Export is redacted too."))
         SegmentedChoices(
             options = LogLevel.entries.map { it.name to it.name },
             selected = level.name,
             onSelect = { name -> level = LogLevel.entries.first { it.name == name } },
         )
-        InputField(query, { query = it }, label = "搜索", singleLine = true)
+        InputField(query, { query = it }, label = tx("搜索", "Search"), singleLine = true, leadingIcon = HangxianIcons.Search)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TonalButton("清空", Modifier.weight(1f), onClick = onClear)
-            PrimaryButton("导出", Modifier.weight(1f)) { onExport(level, query) }
+            QuietButton(tx("清空", "Clear"), Modifier.weight(1f), onClick = onClear)
+            PrimaryButton(tx("导出", "Export"), Modifier.weight(1f)) { onExport(level, query) }
         }
-        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(shown, key = { it.id }) { record ->
-                Text(
-                    "${record.level.name} ${record.source} ${record.message}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = when (record.level) {
-                        LogLevel.ERROR -> MaterialTheme.colorScheme.error
-                        LogLevel.WARN -> MaterialTheme.colorScheme.tertiary
-                        LogLevel.DEBUG -> MaterialTheme.colorScheme.onSurfaceVariant
-                        LogLevel.INFO -> MaterialTheme.colorScheme.onSurface
-                    },
-                )
+        GroupCard {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                items(shown, key = { it.id }) { record ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        LevelBadge(record.level.name)
+                        Column(Modifier.padding(start = 10.dp)) {
+                            Text(record.source, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(record.message, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
             }
         }
     }

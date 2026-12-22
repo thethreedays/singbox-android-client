@@ -8,7 +8,9 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,24 +22,26 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.thethreedays.singboxclient.core.EngineStatus
+import io.github.thethreedays.singboxclient.session.AUTO_NODE_ID
 import io.github.thethreedays.singboxclient.session.SessionUiState
 
 @Composable
@@ -45,93 +49,125 @@ fun HomeScreen(
     state: SessionUiState,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
+    onSelect: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val connected = state.status == EngineStatus.Started || state.status == EngineStatus.Starting
+    val selected = state.nodes.firstOrNull { it.selected }
     val current = when {
-        state.autoSelect -> "自动选择" + (state.recommendedName?.let { " · $it" } ?: "")
-        else -> state.nodes.firstOrNull { it.selected }?.name ?: "未选择节点"
+        state.autoSelect -> tx("自动选择", "Auto") + (state.recommendedName?.let { " · $it" } ?: "")
+        else -> selected?.name ?: tx("未选择节点", "No node")
     }
-    val action = if (connected) "断开" else "连接"
+    val region = when {
+        state.autoSelect -> state.nodes.firstOrNull { it.name == state.recommendedName }?.region
+        else -> selected?.region
+    }.orEmpty()
+    val action = if (connected) tx("断开", "Disconnect") else tx("连接", "Connect")
+    val caption = state.statusDetail ?: if (connected) {
+        current
+    } else {
+        tx("流量还在本机", "Traffic stays on this device")
+    }
     // 内容不满一屏时居中，满了还能滚。只靠顶部对齐的话，下面会空出一大块。
     BoxWithConstraints(modifier.fillMaxSize()) {
-    Column(
-        modifier = Modifier
-            .verticalScroll(rememberScrollState())
-            .heightIn(min = maxHeight)
-            .padding(horizontal = 20.dp, vertical = 20.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(
-            "航道",
-            modifier = Modifier.align(Alignment.Start),
-            style = MaterialTheme.typography.headlineMedium,
-        )
-        Spacer(Modifier.height(20.dp))
-        StatusMark(connected)
-        Spacer(Modifier.height(18.dp))
-        Text(
-            statusLabel(state),
-            style = MaterialTheme.typography.headlineSmall,
-            color = if (connected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface,
-        )
-        state.statusDetail?.let {
+        Column(
+            modifier = Modifier
+                .verticalScroll(rememberScrollState())
+                .heightIn(min = maxHeight)
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("航道", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
+                StatusPill(statusLabel(state), connected)
+            }
+            Spacer(Modifier.height(18.dp))
+            StatusMark(connected = connected, action = action) {
+                if (connected) onDisconnect() else onConnect()
+            }
+            Spacer(Modifier.height(16.dp))
+            Text(statusLabel(state), style = MaterialTheme.typography.headlineSmall)
             Spacer(Modifier.height(6.dp))
             Text(
-                it,
+                caption,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
-        }
-        Spacer(Modifier.height(22.dp))
-        GroupCard {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        "当前节点",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Spacer(Modifier.height(22.dp))
+            GroupCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RegionBadge(region.ifBlank { "·" })
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            tx("当前节点", "Current node"),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(current, style = MaterialTheme.typography.titleMedium)
+                    }
+                    Icon(
+                        HangxianIcons.Chevron,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
                     )
-                    Text(current, style = MaterialTheme.typography.titleLarge)
                 }
-                // 开关用连接色，按钮仍用主色。两处都能连接或断开，颜色分开才不会看成同一个控件。
-                Switch(
-                    checked = connected,
-                    onCheckedChange = { enabled -> if (enabled) onConnect() else onDisconnect() },
-                    modifier = Modifier.semantics { contentDescription = action },
-                    colors = SwitchDefaults.colors(
-                        checkedTrackColor = MaterialTheme.colorScheme.secondary,
-                        checkedThumbColor = MaterialTheme.colorScheme.onSecondary,
-                        checkedBorderColor = MaterialTheme.colorScheme.secondary,
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(tx("自动选择", "Auto select"), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                    HangxianSwitch(
+                        checked = state.autoSelect,
+                        onCheckedChange = { enabled ->
+                            if (enabled) {
+                                onSelect(AUTO_NODE_ID)
+                            } else {
+                                // 关掉自动选择时落到当前推荐或已选手动节点，选择逻辑仍走原来的 select。
+                                val fallback = state.nodes.firstOrNull { it.name == state.recommendedName }?.id
+                                    ?: selected?.id
+                                    ?: state.nodes.firstOrNull()?.id
+                                if (fallback != null) onSelect(fallback)
+                            }
+                        },
+                    )
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            PrimaryButton(action, onClick = { if (connected) onDisconnect() else onConnect() })
+            if (!state.libboxLinked) {
+                Spacer(Modifier.height(12.dp))
+                Notice(
+                    tx(
+                        "核心还没有链入。界面和解析可以先用，连接要等 libbox 构建完成。",
+                        "The core is not linked yet. The screens and parsers work now. Connecting waits until libbox is built.",
                     ),
+                    icon = HangxianIcons.Info,
+                    quiet = true,
                 )
             }
         }
-        Spacer(Modifier.height(16.dp))
-        Button(
-            onClick = { if (connected) onDisconnect() else onConnect() },
-            modifier = Modifier.fillMaxWidth().height(52.dp),
-            colors = if (connected) {
-                ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.secondary,
-                    contentColor = MaterialTheme.colorScheme.onSecondary,
-                )
-            } else {
-                ButtonDefaults.buttonColors()
-            },
-        ) {
-            Text(action, style = MaterialTheme.typography.titleMedium)
-        }
-        if (!state.libboxLinked) {
-            Spacer(Modifier.height(16.dp))
-            Notice("核心还没有链入。界面和解析可以先用，连接要等 libbox 构建完成。")
-        }
     }
+}
+
+@Composable
+private fun RegionBadge(code: String) {
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.primaryContainer,
+    ) {
+        Text(
+            code.take(2).uppercase(),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
+        )
     }
 }
 
@@ -140,8 +176,8 @@ fun HomeScreen(
  * 连上之后才缓慢呼吸，表示隧道开着，而不是一个新的进度。
  */
 @Composable
-private fun StatusMark(connected: Boolean) {
-    val target = if (connected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
+private fun StatusMark(connected: Boolean, action: String, onClick: () -> Unit) {
+    val target = MaterialTheme.colorScheme.primary
     val color by animateColorAsState(target, tween(420), label = "status")
     val breathe by rememberInfiniteTransition(label = "breathe").animateFloat(
         initialValue = 0.35f,
@@ -149,20 +185,47 @@ private fun StatusMark(connected: Boolean) {
         animationSpec = infiniteRepeatable(tween(1800, easing = LinearEasing), RepeatMode.Reverse),
         label = "glow",
     )
-    val glow = if (connected) breathe else 0.22f
-    Canvas(Modifier.size(168.dp)) {
-        val radius = size.minDimension / 2f
-        val stroke = 10.dp.toPx()
-        drawCircle(color = color.copy(alpha = glow * 0.22f), radius = radius * 0.96f)
-        drawCircle(
-            color = color,
-            radius = radius * 0.72f,
-            style = Stroke(width = stroke, cap = StrokeCap.Round),
-        )
-        drawCircle(
-            color = color.copy(alpha = if (connected) 0.95f else 0.28f),
-            radius = radius * 0.16f,
-        )
+    val glow = if (connected) breathe else 0.18f
+    val dark = MaterialTheme.colorScheme.background == Mist.Sea
+    // 浅色用雾绿实心环；深色连上之后才把薄荷光铺开，避免未连接时也像在闪。
+    val ring = if (dark) color else Mist.MistGreen
+    Box(Modifier.size(212.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(212.dp)) {
+            val radius = size.minDimension / 2f
+            if (dark && connected) {
+                drawCircle(color = color.copy(alpha = 0.10f + glow * 0.16f), radius = radius * 0.98f)
+            }
+            drawCircle(color = ring.copy(alpha = if (dark) 0.18f + glow * 0.22f else 0.55f), radius = radius * 0.98f)
+            drawCircle(color = ring.copy(alpha = if (dark) 0.22f + glow * 0.20f else 0.72f), radius = radius * 0.78f)
+            drawCircle(
+                color = ring.copy(alpha = if (dark) 0.28f + glow * 0.18f else 0.90f),
+                radius = radius * 0.78f,
+                style = Stroke(width = 1.6.dp.toPx()),
+            )
+            drawCircle(color = ring.copy(alpha = if (dark) 0.30f + glow * 0.16f else 0.95f), radius = radius * 0.58f)
+            drawCircle(
+                color = color.copy(alpha = if (connected) 0.28f + glow * 0.20f else 0.16f),
+                radius = radius * 0.58f,
+                style = Stroke(width = 1.6.dp.toPx()),
+            )
+        }
+        Surface(
+            modifier = Modifier
+                .size(92.dp)
+                .clip(CircleShape)
+                .clickable(role = Role.Button, onClick = onClick)
+                .semantics { contentDescription = action },
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            shadowElevation = 0.dp,
+            tonalElevation = 0.dp,
+            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                Icon(HangxianIcons.Power, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
+                Text(action, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            }
+        }
     }
 }
 

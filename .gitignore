@@ -1,6 +1,7 @@
 .gradle/
 build/
 local.properties
+app/src/test/snapshots/
 *.iml
 .idea/
 captures/

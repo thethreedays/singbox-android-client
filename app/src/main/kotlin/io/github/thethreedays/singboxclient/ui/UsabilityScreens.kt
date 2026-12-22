@@ -1,5 +1,6 @@
 package io.github.thethreedays.singboxclient.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,9 +13,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -23,8 +27,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -40,7 +46,7 @@ fun OnboardingScreen(session: SessionController) {
 internal fun OnboardingPage(onDone: () -> Unit) {
     var step by remember { mutableIntStateOf(0) }
     val titles = listOf(
-        tx("流量只在你连接之后才离开这台设备", "Traffic leaves this device only after you connect"),
+        tx("流量只有在你连接之后\n才离开这台设备", "Traffic leaves this device only after you connect"),
         tx("导入订阅或节点链接", "Import a subscription or a node link"),
         tx("连接之后可以随时断开", "You can disconnect at any time"),
     )
@@ -52,22 +58,55 @@ internal fun OnboardingPage(onDone: () -> Unit) {
     Column(
         Modifier.fillMaxSize().padding(24.dp).semantics { contentDescription = titles[step] },
     ) {
-        Text(tx("开始使用", "Get started"), style = MaterialTheme.typography.headlineSmall)
-        Spacer(Modifier.height(16.dp))
+        Text(tx("开始使用", "Get started"), style = MaterialTheme.typography.titleLarge)
+        Spacer(Modifier.height(12.dp))
         // 三步用圆点表示进度。「跳过」改成文字按钮，避免和「下一步」一样重。
         StepDots(step)
-        Spacer(Modifier.height(28.dp))
-        Text(titles[step], style = MaterialTheme.typography.headlineSmall)
+        Spacer(Modifier.height(24.dp))
+        Text(titles[step], style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(12.dp))
         SupportText(bodies[step])
-        Spacer(Modifier.weight(1f))
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                OnboardingMark()
+                Spacer(Modifier.height(12.dp))
+                SupportText(
+                    if (step == 0) tx("未连接，流量留在本机", "Disconnected. Traffic stays on this device.")
+                    else titles[step],
+                )
+            }
+        }
         if (step < 2) {
             PrimaryButton(tx("下一步", "Next")) { step += 1 }
         } else {
             PrimaryButton(tx("完成", "Done"), onClick = onDone)
         }
         TextButton(onClick = onDone, modifier = Modifier.fillMaxWidth()) {
-            Text(tx("跳过", "Skip"))
+            Text(tx("跳过", "Skip"), color = MaterialTheme.colorScheme.primary)
+        }
+    }
+}
+
+@Composable
+private fun OnboardingMark() {
+    val color = MaterialTheme.colorScheme.primary
+    Box(Modifier.size(212.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(212.dp)) {
+            val radius = size.minDimension / 2f
+            drawCircle(color = Mist.MistGreen.copy(alpha = 0.70f), radius = radius * 0.98f)
+            drawCircle(color = Mist.MistGreen, radius = radius * 0.78f)
+            drawCircle(color = color.copy(alpha = 0.16f), radius = radius * 0.78f, style = Stroke(width = 1.6.dp.toPx()))
+            drawCircle(color = Mist.MistGreen, radius = radius * 0.58f)
+        }
+        Surface(
+            modifier = Modifier.size(88.dp),
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Icon(HangxianIcons.Lock, contentDescription = null, tint = color, modifier = Modifier.size(28.dp))
+            }
         }
     }
 }
@@ -136,13 +175,21 @@ internal fun DailyPage(
                 },
             ),
         )
+        SectionLabel(tx("拦截规则", "Block rules"))
         InputField(rule, { rule = it }, label = tx("域名或 IP 走拦截", "Domain or IP to block"), singleLine = true)
         TonalButton(tx("添加拦截", "Add block")) { onAddRule(rule); rule = "" }
-        InputField(hostName, { hostName = it }, label = tx("主机名", "Host"), singleLine = true)
-        InputField(hostIp, { hostIp = it }, label = "IP", singleLine = true)
+        SectionLabel(tx("主机覆盖", "Host override"))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            InputField(hostName, { hostName = it }, label = tx("主机名", "Host"), singleLine = true, modifier = Modifier.weight(1f))
+            InputField(hostIp, { hostIp = it }, label = "IP", singleLine = true, modifier = Modifier.weight(1f))
+        }
         TonalButton(tx("添加主机覆盖", "Add host override")) { onAddHost(hostName, hostIp); hostName = ""; hostIp = "" }
-        SupportText(tx("原始配置默认关闭。打开后仍拒绝 insecure，但其他安全默认可以被这份 JSON 绕过。", "Raw config is off. Turning it on still rejects insecure, but the JSON can bypass the other defaults."))
-        InputField(raw, { raw = it }, label = tx("原始 JSON", "Raw JSON"))
+        SectionLabel(tx("原始配置", "Raw config"))
+        Notice(
+            tx("原始配置默认关闭。打开后仍拒绝 insecure，但其他安全默认可以被这份 JSON 绕过。", "Raw config is off. Turning it on still rejects insecure, but the JSON can bypass the other defaults."),
+            icon = HangxianIcons.Shield,
+        )
+        InputField(raw, { raw = it }, label = tx("原始 JSON", "Raw JSON"), minLines = 4)
         ToggleCard(
             listOf(
                 ToggleSpec(tx("使用原始配置", "Use raw config"), tx("关闭时忽略上面的文本。", "While off, the text is ignored."), state.useRawConfig) {

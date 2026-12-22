@@ -1,20 +1,22 @@
 package io.github.thethreedays.singboxclient.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -27,7 +29,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.thethreedays.singboxclient.session.SessionController
@@ -87,7 +92,7 @@ fun MainScreen(session: SessionController) {
                 onBack = { showSettings = false },
                 modifier = modifier,
             )
-            tab == Tab.Home -> HomeScreen(state, session::connect, session::disconnect, modifier)
+            tab == Tab.Home -> HomeScreen(state, session::connect, session::disconnect, session::select, modifier)
             tab == Tab.Subscriptions -> SecretGate(state.appLock) {
                 SubscriptionScreen(state, session, modifier)
             }
@@ -114,18 +119,15 @@ private fun tabLabel(tab: Tab): String = when (tab) {
 internal fun TabBar(selected: Int, onSelect: (Int) -> Unit) {
     Column {
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        NavigationBar(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
             Tab.entries.forEachIndexed { index, item ->
-                NavigationBarItem(
-                    selected = selected == index,
-                    onClick = { onSelect(index) },
-                    icon = { Icon(tabIcon(item), contentDescription = tabLabel(item)) },
-                    label = { Text(tabLabel(item)) },
-                    colors = navColors(),
-                )
+                TabItem(item, selected == index) { onSelect(index) }
             }
         }
     }
@@ -133,36 +135,43 @@ internal fun TabBar(selected: Int, onSelect: (Int) -> Unit) {
 
 @Composable
 internal fun TabRail(selected: Int, onSelect: (Int) -> Unit) {
-    NavigationRail(
-        modifier = Modifier.width(88.dp),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    Column(
+        modifier = Modifier
+            .width(88.dp)
+            .fillMaxHeight()
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .padding(vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Tab.entries.forEachIndexed { index, item ->
-            NavigationRailItem(
-                selected = selected == index,
-                onClick = { onSelect(index) },
-                icon = { Icon(tabIcon(item), contentDescription = tabLabel(item)) },
-                label = { Text(tabLabel(item)) },
-                colors = NavigationRailItemDefaults.colors(
-                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                ),
-            )
+            TabItem(item, selected == index) { onSelect(index) }
         }
     }
 }
 
 @Composable
-private fun navColors() = NavigationBarItemDefaults.colors(
-    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-    selectedTextColor = MaterialTheme.colorScheme.primary,
-    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-)
+private fun TabItem(tab: Tab, selected: Boolean, onClick: () -> Unit) {
+    val tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+    Column(
+        modifier = Modifier
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(14.dp))
+                .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(tabIcon(tab), contentDescription = tabLabel(tab), tint = tint, modifier = Modifier.size(22.dp))
+        }
+        Text(tabLabel(tab), style = MaterialTheme.typography.labelSmall, color = tint)
+    }
+}
 
 @Composable
 private fun tabIcon(tab: Tab) = when (tab) {
