@@ -23,6 +23,10 @@ import io.github.thethreedays.singboxclient.storage.SecureBlobStore
 import io.github.thethreedays.singboxclient.subscription.BinaryRuleSet
 import io.github.thethreedays.singboxclient.subscription.ConfigCache
 import io.github.thethreedays.singboxclient.subscription.ConfigGenerator
+import io.github.thethreedays.singboxclient.subscription.ConnectionMatch
+import io.github.thethreedays.singboxclient.subscription.DnsUpstream
+import io.github.thethreedays.singboxclient.subscription.FetchPolicy
+import io.github.thethreedays.singboxclient.subscription.LatencyEndpoint
 import io.github.thethreedays.singboxclient.subscription.ManualNode
 import io.github.thethreedays.singboxclient.subscription.NodeDedup
 import io.github.thethreedays.singboxclient.subscription.StrategyTemplates
@@ -43,6 +47,7 @@ import io.github.thethreedays.singboxclient.subscription.SubscriptionParseExcept
 import io.github.thethreedays.singboxclient.subscription.SubscriptionTextParser
 import io.github.thethreedays.singboxclient.subscription.SubscriptionTooLargeException
 import io.github.thethreedays.singboxclient.subscription.SubscriptionUrl
+import io.github.thethreedays.singboxclient.subscription.UserSettings
 import io.github.thethreedays.singboxclient.tunnel.TunnelRuntime
 import io.github.thethreedays.singboxclient.tunnel.TunnelVpnService
 import kotlinx.coroutines.CancellationException
@@ -174,7 +179,7 @@ class SessionController(
                 val existing = snapshot.subscriptions.firstOrNull { it.id == id }
                 when (
                     val result = withContext(Dispatchers.IO) {
-                        http.fetch(trimmed, existing?.etag, existing?.lastModified)
+                        fetchSubscription(trimmed, existing?.etag, existing?.lastModified, existing?.fetchMode)
                     }
                 ) {
                     FetchResult.NotModified -> message("订阅没有变化")
@@ -185,6 +190,7 @@ class SessionController(
                             url = trimmed,
                             etag = result.etag,
                             lastModified = result.lastModified,
+                            fetchMode = existing?.fetchMode.orEmpty(),
                         ).withUsage(result),
                         body = result.body,
                     )
@@ -342,6 +348,7 @@ class SessionController(
                 probe.probe(nodes) { node ->
                     if (core != null) {
                         try {
+                            // 连接后核心 URLTest 用的就是配置里的探测地址。
                             coreUrlTest(core, node)
                         } catch (cancelled: CancellationException) {
                             throw cancelled
@@ -350,6 +357,7 @@ class SessionController(
                             tcpRttMillis(node.server, node.port)
                         }
                     } else {
+                        // 未连接时测不到节点上的 HTTPS 探测，只测端口。地址仍写进下次生成的 urltest。
                         tcpRttMillis(node.server, node.port)
                     }
                 }.collect { event ->
@@ -1113,6 +1121,81 @@ class SessionController(
         scope.launch { mutate { it.copy(customRules = it.customRules + rule) } }
     }
 
+    fun addConnectionRule(destination: String, outbound: String) {
+        val host = ConnectionMatch.hostOf(destination)
+        if (host == null) {
+            message("这条连接没有可添加的域名或 IP")
+            return
+        }
+        val rule = io.github.thethreedays.singboxclient.subscription.CustomRule(host, outbound)
+        if (!io.github.thethreedays.singboxclient.subscription.CustomRoutes.ruleOk(rule)) {
+            message("规则只接受域名或 IP，出站只能是代理、直连或拦截")
+            return
+        }
+        if (snapshot.customRules.any { it.match == rule.match && it.outbound == rule.outbound }) {
+            message("这条规则已经在了")
+            return
+        }
+        scope.launch {
+            mutate { it.copy(customRules = it.customRules + rule) }
+            applyConfigIfConnected()
+            message(
+                when (outbound) {
+                    "direct" -> "已加入直连规则"
+                    "block" -> "已加入拦截规则"
+                    else -> "已加入代理规则"
+                },
+            )
+        }
+    }
+
+    fun setSubscriptionFetchMode(mode: String) {
+        val next = FetchPolicy.normalize(mode)
+        scope.launch {
+            mutate { it.copy(settings = it.settings.copy(subscriptionFetchMode = next)) }
+            applyConfigIfConnected()
+        }
+    }
+
+    fun setSubscriptionFetchMode(id: String, mode: String) {
+        val next = if (mode.isBlank()) "" else FetchPolicy.normalize(mode)
+        scope.launch {
+            mutate { current ->
+                current.copy(subscriptions = current.subscriptions.map { item ->
+                    if (item.id == id) item.copy(fetchMode = next) else item
+                })
+            }
+            applyConfigIfConnected()
+        }
+    }
+
+    fun setSubscriptionUserAgent(choice: String) {
+        val next = FetchPolicy.normalizeUserAgent(choice)
+        scope.launch { mutate { it.copy(settings = it.settings.copy(subscriptionUserAgent = next)) } }
+    }
+
+    fun setUrlTestUrl(url: String) {
+        if (!LatencyEndpoint.allowed(url)) {
+            message("延迟探测只接受 HTTPS 地址")
+            return
+        }
+        scope.launch {
+            mutate { it.copy(settings = it.settings.copy(urlTestUrl = url.trim())) }
+            applyConfigIfConnected()
+        }
+    }
+
+    fun setDnsUpstream(url: String) {
+        if (!DnsUpstream.allowed(url)) {
+            message("DNS 只接受 https:// 或 tls://")
+            return
+        }
+        scope.launch {
+            mutate { it.copy(settings = it.settings.copy(dnsUpstream = url.trim())) }
+            applyConfigIfConnected()
+        }
+    }
+
     fun addHost(name: String, address: String) {
         val host = io.github.thethreedays.singboxclient.subscription.HostOverride(name.trim(), address.trim())
         if (!io.github.thethreedays.singboxclient.subscription.CustomRoutes.hostOk(host)) {
@@ -1232,7 +1315,7 @@ class SessionController(
             for (item in snapshot.subscriptions.toList()) {
                 val url = item.url ?: continue
                 try {
-                    when (val result = withContext(Dispatchers.IO) { http.fetch(url, item.etag, item.lastModified) }) {
+                    when (val result = withContext(Dispatchers.IO) { fetchSubscription(url, item.etag, item.lastModified, item.fetchMode) }) {
                         FetchResult.NotModified -> logs.post(LogLevel.INFO, "订阅", "没有变化")
                         is FetchResult.Updated -> applyBody(
                             subscription = item.copy(etag = result.etag, lastModified = result.lastModified).withUsage(result),
@@ -1458,14 +1541,60 @@ class SessionController(
         return manager?.isInteractive != false
     }
 
+    private fun configSettings(): UserSettings {
+        val settings = snapshot.settings
+        // 某条订阅单独要求走代理时，即使全局是仅直连，也要打开回环 mixed。
+        if (settings.subscriptionFetchMode == FetchPolicy.DIRECT &&
+            FetchPolicy.wantsLocalProxy(settings.subscriptionFetchMode, snapshot.subscriptions.map { it.fetchMode })
+        ) {
+            return settings.copy(subscriptionFetchMode = FetchPolicy.AUTO)
+        }
+        return settings
+    }
+
+    private suspend fun fetchSubscription(
+        url: String,
+        etag: String?,
+        lastModified: String?,
+        overrideMode: String?,
+    ): FetchResult {
+        val mode = FetchPolicy.resolve(overrideMode, snapshot.settings.subscriptionFetchMode)
+        val userAgent = FetchPolicy.userAgent(snapshot.settings.subscriptionUserAgent)
+        val port = snapshot.settings.shareLanPort.takeIf { it in 1024..65535 } ?: FetchPolicy.LOCAL_PROXY_PORT
+        val tunnelActive = TunnelRuntime.state.value.status == EngineStatus.Started
+        val proxyReachable = http.proxyReachable(port)
+        val attempts = FetchPolicy.attempts(mode, tunnelActive, proxyReachable)
+        if (attempts.isEmpty()) throw SubscriptionParseException("本地代理不可达")
+        var last: Exception? = null
+        for ((index, attempt) in attempts.withIndex()) {
+            try {
+                return http.fetch(
+                    url,
+                    etag,
+                    lastModified,
+                    userAgent,
+                    if (attempt == FetchPolicy.PROXY) port else null,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                last = error
+                // 自动模式直连失败才改走代理。最后一次失败就把原因交回去。
+                if (index == attempts.lastIndex) throw error
+            }
+        }
+        throw last ?: SubscriptionParseException("订阅无法使用")
+    }
+
     private fun buildConfig(): String {
         val installed = installedRuleSets()
         val interval = PowerPolicy.urltestInterval(book.powerSaver, powerSaveMode())
+        val settings = configSettings()
         val key = ConfigGenerator.cacheKey(
             nodes = snapshot.nodes,
             selectedNodeId = snapshot.selectedNodeId,
             autoSelect = snapshot.autoSelect,
-            settings = snapshot.settings,
+            settings = settings,
             ruleSets = installed,
             groups = snapshot.groups,
             chain = snapshot.chain,
@@ -1481,7 +1610,7 @@ class SessionController(
                 nodes = snapshot.nodes,
                 selectedNodeId = snapshot.selectedNodeId,
                 autoSelect = snapshot.autoSelect,
-                settings = snapshot.settings,
+                settings = settings,
                 ruleSets = installed,
                 groups = snapshot.groups,
                 chain = snapshot.chain,
@@ -1678,11 +1807,16 @@ class SessionController(
                     usedBytes = item.uploadBytes + item.downloadBytes,
                     totalBytes = item.totalBytes,
                     expireEpochSec = item.expireEpochSec,
+                    fetchMode = item.fetchMode,
                 )
             },
             globalMode = snapshot.settings.globalMode,
             shareLan = snapshot.settings.shareLan,
             shareLanPort = snapshot.settings.shareLanPort,
+            subscriptionFetchMode = snapshot.settings.subscriptionFetchMode,
+            subscriptionUserAgent = snapshot.settings.subscriptionUserAgent,
+            urlTestUrl = snapshot.settings.urlTestUrl,
+            dnsUpstream = snapshot.settings.dnsUpstream,
             activeGroupId = snapshot.activeGroupId,
             ruleSets = snapshot.ruleSets.map { item ->
                 RuleSetRow(

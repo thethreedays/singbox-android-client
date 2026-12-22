@@ -62,6 +62,9 @@ object ConfigGenerator {
         add(settings.globalMode.toString())
         add(settings.shareLan.toString())
         add(settings.shareLanPort.toString())
+        add(settings.subscriptionFetchMode)
+        add(settings.urlTestUrl)
+        add(settings.dnsUpstream)
         add(activeGroupId.orEmpty())
         add(probeInterval)
         ruleSets.forEach {
@@ -142,6 +145,8 @@ object ConfigGenerator {
             put("inbounds", buildJsonArray {
                 add(tunInbound())
                 if (settings.shareLan) add(lanInbound(settings.shareLanPort))
+                // 订阅走代理时，本机要有一个只听回环的 mixed。不绑 0.0.0.0，局域网基线不变。
+                else if (FetchPolicy.wantsLocalProxy(settings.subscriptionFetchMode)) add(loopbackInbound(settings.shareLanPort))
             })
             put("outbounds", outbounds(nodes, groups, defaultTag, needsDirect, detours, settings, probeInterval))
             val endpointList = endpoints(nodes, detours)
@@ -170,6 +175,15 @@ object ConfigGenerator {
         put("tag", "mixed-in")
         // 只在用户打开共享后监听所有网卡。默认配置里没有这一段。
         put("listen", "0.0.0.0")
+        put("listen_port", safePort)
+    }
+
+    private fun loopbackInbound(port: Int): JsonObject = buildJsonObject {
+        val safePort = port.takeIf { it in 1024..65535 } ?: 10808
+        put("type", "mixed")
+        put("tag", "mixed-local")
+        // 只给本机订阅回退用。回环地址出不了这台设备。
+        put("listen", "127.0.0.1")
         put("listen_port", safePort)
     }
 
@@ -210,10 +224,12 @@ object ConfigGenerator {
     }
 
     private fun dns(settings: UserSettings, split: Boolean, hosts: List<HostOverride>): JsonObject = buildJsonObject {
+        val primary = DnsUpstream.parse(DnsUpstream.normalize(settings.dnsUpstream))!!
+        val racePeer = racePeer(settings, primary)
         put("servers", buildJsonArray {
-            add(doh("doh-cloudflare", "1.1.1.1", "cloudflare-dns.com", if (split) "proxy" else null))
-            if (settings.dnsRace) {
-                add(doh("doh-quad9", "9.9.9.9", "dns.quad9.net", if (split) "proxy" else null))
+            add(encryptedDns("doh-cloudflare", primary, if (split) "proxy" else null))
+            if (racePeer != null) {
+                add(encryptedDns("doh-quad9", racePeer, if (split) "proxy" else null))
             }
             if (split) {
                 // 国内解析只经 direct。查询先在本地按规则集分类，国内解析器看不到其余域名。
@@ -228,7 +244,7 @@ object ConfigGenerator {
                 })
             }
         })
-        put("rules", dnsRules(settings, split, hosts))
+        put("rules", dnsRules(settings, split, hosts, racePeer != null))
         put("final", "doh-cloudflare")
         // prefer_ipv4 仍会解析 AAAA，只是优先用 IPv4。关掉 IPv6 解析并不能代替把 ::/0 送进隧道。
         put("strategy", "prefer_ipv4")
@@ -255,7 +271,29 @@ object ConfigGenerator {
         })
     }
 
-    private fun dnsRules(settings: UserSettings, split: Boolean, hosts: List<HostOverride>): JsonArray = buildJsonArray {
+    private fun encryptedDns(tag: String, upstream: DnsUpstream.Parsed, detour: String?): JsonObject = buildJsonObject {
+        put("type", upstream.kind)
+        put("tag", tag)
+        put("server", upstream.dialHost)
+        put("server_port", upstream.port)
+        if (upstream.kind == "https") put("path", upstream.path)
+        detour?.let { put("detour", it) }
+        put("tls", buildJsonObject {
+            put("enabled", true)
+            put("server_name", upstream.serverName)
+            put("insecure", false)
+        })
+    }
+
+    /** 竞速的第二条必须和主上游不同，而且仍然是加密 DNS。 */
+    private fun racePeer(settings: UserSettings, primary: DnsUpstream.Parsed): DnsUpstream.Parsed? {
+        if (!settings.dnsRace) return null
+        val quad9 = DnsUpstream.parse(DnsUpstream.QUAD9)!!
+        val cloudflare = DnsUpstream.parse(DnsUpstream.CLOUDFLARE)!!
+        return if (primary.dialHost == quad9.dialHost && primary.kind == "https") cloudflare else quad9
+    }
+
+    private fun dnsRules(settings: UserSettings, split: Boolean, hosts: List<HostOverride>, racing: Boolean): JsonArray = buildJsonArray {
         hosts.forEach { host ->
             val kind = if (host.address.contains(':')) "AAAA" else "A"
             add(buildJsonObject {
@@ -284,9 +322,9 @@ object ConfigGenerator {
                 put("server", "doh-cn")
             })
         }
-        if (settings.dnsRace) {
+        if (racing) {
             // 1.14 的 race：两条 evaluate 同时发出，谁先带回可用答案，对应的 respond 就赢，另一条取消。
-            // 这是并行而不是“先等第一条超时再问第二条”。两条都是 DoH，竞速不把查询退回明文。
+            // 这是并行而不是“先等第一条超时再问第二条”。两条都是加密 DNS，竞速不把查询退回明文。
             add(evaluate("doh-cloudflare", "eval-cloudflare"))
             add(evaluate("doh-quad9", "eval-quad9"))
             add(respondIf("eval-cloudflare"))
@@ -331,10 +369,10 @@ object ConfigGenerator {
             put("default", defaultTag)
         })
         if (proxies.isNotEmpty()) {
-            add(urltest("auto", proxies.map { it.tag }, CoreLimits.URLTEST_TOLERANCE_MS, probeInterval))
+            add(urltest("auto", proxies.map { it.tag }, CoreLimits.URLTEST_TOLERANCE_MS, probeInterval, settings.urlTestUrl))
         }
         groups.forEach { group ->
-            groupOutbound(group, nodes, probeInterval)?.let { add(it) }
+            groupOutbound(group, nodes, probeInterval, settings.urlTestUrl)?.let { add(it) }
         }
         proxies.forEach { add(outbound(it, detours[it.tag], settings)) }
         add(buildJsonObject {
@@ -350,24 +388,24 @@ object ConfigGenerator {
         }
     }
 
-    private fun urltest(tag: String, members: List<String>, tolerance: Int, interval: String): JsonObject = buildJsonObject {
+    private fun urltest(tag: String, members: List<String>, tolerance: Int, interval: String, url: String): JsonObject = buildJsonObject {
         put("type", "urltest")
         put("tag", tag)
         put("outbounds", buildJsonArray { members.forEach { add(it) } })
         // 核心自己的 URLTest。tolerance 就是迟滞：新节点必须快过这个差值才切换，避免来回抖动。
-        put("url", "https://www.gstatic.com/generate_204")
+        put("url", LatencyEndpoint.normalize(url))
         put("interval", interval)
         put("tolerance", tolerance)
         put("idle_timeout", "30m")
     }
 
-    private fun groupOutbound(group: PolicyGroup, nodes: List<ProxyNode>, interval: String): JsonObject? {
+    private fun groupOutbound(group: PolicyGroup, nodes: List<ProxyNode>, interval: String, url: String): JsonObject? {
         val members = group.nodeIds.mapNotNull { id -> nodes.firstOrNull { it.id == id } }
         if (members.isEmpty()) return null
         return when (group.kind) {
             PolicyGroup.URLTEST -> {
                 val tags = members.filter { it.protocol != Protocols.WIREGUARD }.map { it.tag }
-                if (tags.isEmpty()) null else urltest(group.tag, tags, group.toleranceMs, interval)
+                if (tags.isEmpty()) null else urltest(group.tag, tags, group.toleranceMs, interval, url)
             }
             PolicyGroup.FALLBACK -> {
                 // 1.14 没有 fallback 出站。用 selector 保持用户给的顺序，default 是测通的第一个。

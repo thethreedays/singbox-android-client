@@ -2,12 +2,14 @@ package io.github.thethreedays.singboxclient.ui
 
 import android.content.Intent
 import androidx.fragment.app.FragmentActivity
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -19,6 +21,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,6 +29,10 @@ import androidx.compose.runtime.setValue
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -34,6 +41,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.thethreedays.singboxclient.core.LiveConnection
 import io.github.thethreedays.singboxclient.core.LogLevel
 import io.github.thethreedays.singboxclient.core.LogRecord
+import io.github.thethreedays.singboxclient.core.TrafficChart
 import io.github.thethreedays.singboxclient.core.TrafficLedger
 import io.github.thethreedays.singboxclient.core.TrafficSample
 import io.github.thethreedays.singboxclient.session.NodeRow
@@ -144,12 +152,21 @@ fun TrafficScreen(session: SessionController, state: SessionUiState, modifier: M
     // 流量一秒钟变一次。单独收集，不放进整个界面状态，否则首页和节点列表也会跟着重组。
     val traffic by session.traffic.collectAsStateWithLifecycle()
     val connections by session.liveConnections.collectAsStateWithLifecycle()
+    val days by session.trafficDays.collectAsStateWithLifecycle()
+    var speeds by remember { mutableStateOf(emptyList<TrafficChart.SpeedPoint>()) }
+    LaunchedEffect(traffic.upBytesPerSec, traffic.downBytesPerSec) {
+        // 只留最近一段速率，画波形，不把历史写进磁盘。
+        speeds = TrafficChart.push(speeds, traffic.upBytesPerSec, traffic.downBytesPerSec)
+    }
     ProtectWindow(secret = true)
     TrafficPage(
         traffic = traffic,
         connections = connections,
         trafficAvailable = state.trafficAvailable,
         onClose = session::closeLiveConnection,
+        onAddRule = session::addConnectionRule,
+        speeds = speeds,
+        days = days,
         history = { TrafficHistoryList(session, state, Modifier) },
         modifier = modifier,
     )
@@ -163,6 +180,9 @@ internal fun TrafficPage(
     onClose: (String) -> Unit,
     modifier: Modifier = Modifier,
     history: @Composable () -> Unit = {},
+    onAddRule: (String, String) -> Unit = { _, _ -> },
+    speeds: List<TrafficChart.SpeedPoint> = emptyList(),
+    days: List<Pair<Long, Map<String, TrafficLedger.Counter>>> = emptyList(),
 ) {
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -173,11 +193,13 @@ internal fun TrafficPage(
             Text(tx("流量", "Traffic"), style = MaterialTheme.typography.headlineSmall)
         }
         item { SpeedCard(traffic) }
+        item { SpeedSparkline(speeds) }
+        item { WeekBars(days) }
         if (!trafficAvailable) {
             item { SupportText(phrase("没有链接 libbox 时这里没有实时数据。不会去建一个空隧道凑数。")) }
         }
         items(connections, key = { it.id }) { connection ->
-            ConnectionRow(connection) { onClose(connection.id) }
+            ConnectionRow(connection, onAddRule) { onClose(connection.id) }
         }
         item { history() }
     }
@@ -220,26 +242,89 @@ private fun SpeedFigure(label: String, value: String, modifier: Modifier) {
 }
 
 @Composable
-private fun ConnectionRow(connection: LiveConnection, onClose: () -> Unit) {
+private fun ConnectionRow(
+    connection: LiveConnection,
+    onAddRule: (String, String) -> Unit,
+    onClose: () -> Unit,
+) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(tx("当前连接", "Current connection"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         GroupCard {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("${connection.network} · ${connection.outbound}", style = MaterialTheme.typography.titleSmall)
-                    Text(connection.destination, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (connection.rule.isNotBlank()) {
-                        Text(
-                            tx("规则 ${connection.rule}", "Rule ${connection.rule}"),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("${connection.network} · ${connection.outbound}", style = MaterialTheme.typography.titleSmall)
+                        Text(connection.destination, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (connection.rule.isNotBlank()) {
+                            Text(
+                                tx("规则 ${connection.rule}", "Rule ${connection.rule}"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
+                    TextButton(onClick = onClose) { Text(tx("关闭", "Close")) }
                 }
-                TextButton(onClick = onClose) { Text(tx("关闭", "Close")) }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = { onAddRule(connection.destination, "direct") }) { Text(phrase("直连")) }
+                    TextButton(onClick = { onAddRule(connection.destination, "proxy") }) { Text(phrase("代理")) }
+                    TextButton(onClick = { onAddRule(connection.destination, "block") }) { Text(phrase("拦截")) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpeedSparkline(points: List<TrafficChart.SpeedPoint>) {
+    val upColor = Mist.Pine
+    val downColor = Mist.Amber
+    GroupCard(contentPadding = PaddingValues(12.dp)) {
+        Text(phrase("实时速率"), style = MaterialTheme.typography.titleSmall)
+        Canvas(Modifier.fillMaxWidth().height(72.dp).padding(top = 8.dp)) {
+            if (points.size < 2) return@Canvas
+            val peak = TrafficChart.peak(points).toFloat()
+            val step = size.width / (points.size - 1).coerceAtLeast(1)
+            fun pathOf(value: (TrafficChart.SpeedPoint) -> Long): Path {
+                val path = Path()
+                points.forEachIndexed { index, point ->
+                    val x = index * step
+                    val y = size.height - (value(point).toFloat() / peak) * size.height
+                    if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                }
+                return path
+            }
+            drawPath(pathOf { it.up }, upColor, style = Stroke(width = 3f, cap = StrokeCap.Round))
+            drawPath(pathOf { it.down }, downColor, style = Stroke(width = 3f, cap = StrokeCap.Round))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(phrase("上行"), style = MaterialTheme.typography.bodySmall, color = Mist.Pine)
+            Text(phrase("下行"), style = MaterialTheme.typography.bodySmall, color = Mist.Amber)
+        }
+    }
+}
+
+@Composable
+private fun WeekBars(days: List<Pair<Long, Map<String, TrafficLedger.Counter>>>) {
+    val today = System.currentTimeMillis() / 86_400_000L
+    val bars = TrafficChart.week(days, today)
+    val peak = bars.maxOfOrNull { it.total }?.coerceAtLeast(1L) ?: 1L
+    val upColor = Mist.Pine
+    val downColor = Mist.Amber
+    GroupCard(contentPadding = PaddingValues(12.dp)) {
+        Text(phrase("近 7 天"), style = MaterialTheme.typography.titleSmall)
+        Canvas(Modifier.fillMaxWidth().height(88.dp).padding(top = 8.dp)) {
+            val slot = size.width / bars.size
+            bars.forEachIndexed { index, bar ->
+                val width = slot * 0.28f
+                val upH = size.height * TrafficChart.barFraction(bar.up, peak)
+                val downH = size.height * TrafficChart.barFraction(bar.down, peak)
+                val left = index * slot + slot * 0.18f
+                drawRect(upColor, topLeft = Offset(left, size.height - upH), size = androidx.compose.ui.geometry.Size(width, upH))
+                drawRect(downColor, topLeft = Offset(left + width + 2f, size.height - downH), size = androidx.compose.ui.geometry.Size(width, downH))
             }
         }
     }

@@ -15,6 +15,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -22,6 +26,9 @@ import androidx.core.content.ContextCompat
 import io.github.thethreedays.singboxclient.core.CoreLimits
 import io.github.thethreedays.singboxclient.core.SingBoxPin
 import io.github.thethreedays.singboxclient.session.SessionUiState
+import io.github.thethreedays.singboxclient.subscription.DnsUpstream
+import io.github.thethreedays.singboxclient.subscription.FetchPolicy
+import io.github.thethreedays.singboxclient.subscription.LatencyEndpoint
 
 @Composable
 fun SettingsScreen(
@@ -173,6 +180,10 @@ fun AdvancedSettingsScreen(
     onTls: (String, Boolean, Boolean) -> Unit,
     onWebBlock: (Boolean) -> Unit,
     onShareLan: (Boolean) -> Unit,
+    onFetchMode: (String) -> Unit,
+    onUserAgent: (String) -> Unit,
+    onUrlTestUrl: (String) -> Unit,
+    onDnsUpstream: (String) -> Unit,
     onOpenRules: () -> Unit,
     onOpenSecurity: () -> Unit,
     onOpenChain: () -> Unit,
@@ -236,6 +247,57 @@ fun AdvancedSettingsScreen(
                 else tx("局域网地址 $lan:${state.shareLanPort}", "LAN address $lan:${state.shareLanPort}"),
             )
         }
+        SectionLabel(phrase("订阅拉取"))
+        SupportText(phrase("自动先直连，失败且隧道或本地代理可用时再走代理。仅直连和仅代理都不会偷偷改道。"))
+        ChoiceFlow(
+            options = listOf(
+                FetchPolicy.AUTO to phrase("自动（直连失败改走代理）"),
+                FetchPolicy.DIRECT to phrase("仅直连"),
+                FetchPolicy.PROXY to phrase("仅走代理"),
+            ),
+            selected = state.subscriptionFetchMode,
+            onSelect = onFetchMode,
+        )
+        SectionLabel(phrase("订阅 User-Agent"))
+        SupportText(phrase("有的订阅按 User-Agent 返回不同格式。默认用本应用自己的标识。"))
+        ChoiceFlow(
+            options = listOf(
+                FetchPolicy.UA_DEFAULT to phrase("默认"),
+                FetchPolicy.UA_SINGBOX to "sing-box",
+                FetchPolicy.UA_CLASH to "clash-meta",
+            ),
+            selected = state.subscriptionUserAgent,
+            onSelect = onUserAgent,
+        )
+        SectionLabel(phrase("延迟探测地址"))
+        SupportText(phrase("节点测速和自动最快都用这个 HTTPS 地址。非 HTTPS 会被拒绝。"))
+        ChoiceFlow(
+            options = listOf(
+                LatencyEndpoint.GOOGLE to "Google",
+                LatencyEndpoint.CLOUDFLARE to "Cloudflare",
+                LatencyEndpoint.APPLE to "Apple",
+            ),
+            selected = state.urlTestUrl,
+            onSelect = onUrlTestUrl,
+        )
+        var customProbe by remember(state.urlTestUrl) { mutableStateOf(state.urlTestUrl) }
+        InputField(customProbe, { customProbe = it }, label = phrase("自定义 HTTPS 探测地址"), singleLine = true)
+        TonalButton(phrase("使用这个探测地址")) { onUrlTestUrl(customProbe) }
+        SectionLabel(phrase("加密 DNS"))
+        SupportText(phrase("只接受 DoH 的 https:// 和 DoT 的 tls://。udp、明文 HTTP 和裸 IP 都会被拒绝。"))
+        ChoiceFlow(
+            options = listOf(
+                DnsUpstream.CLOUDFLARE to "Cloudflare",
+                DnsUpstream.QUAD9 to "Quad9",
+                DnsUpstream.ALIDNS to "AliDNS",
+                DnsUpstream.DNSPOD to "DNSPod",
+            ),
+            selected = state.dnsUpstream,
+            onSelect = onDnsUpstream,
+        )
+        var customDns by remember(state.dnsUpstream) { mutableStateOf(state.dnsUpstream) }
+        InputField(customDns, { customDns = it }, label = phrase("自定义 https:// 或 tls://"), singleLine = true)
+        TonalButton(phrase("使用这个 DNS")) { onDnsUpstream(customDns) }
         SectionLabel(tx("TLS", "TLS"))
         SupportText(
             tx(

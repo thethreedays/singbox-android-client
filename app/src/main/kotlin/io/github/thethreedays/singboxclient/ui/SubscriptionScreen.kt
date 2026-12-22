@@ -49,6 +49,7 @@ fun SubscriptionScreen(
         },
         onRefresh = session::refresh,
         onDelete = session::delete,
+        onFetchMode = session::setSubscriptionFetchMode,
         modifier = modifier,
     )
 }
@@ -64,6 +65,7 @@ internal fun SubscriptionPage(
     onRefresh: (String) -> Unit,
     onDelete: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onFetchMode: (String, String) -> Unit = { _, _ -> },
 ) {
     Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(tx("订阅", "Subscriptions"), style = MaterialTheme.typography.headlineSmall)
@@ -124,6 +126,18 @@ internal fun SubscriptionPage(
                                     tx("到期 $date · 剩余 ${days ?: 0} 天", "Expires $date · ${days ?: 0} days left"),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (item.remote) {
+                                ChoiceFlow(
+                                    options = listOf(
+                                        "" to phrase("跟随默认"),
+                                        "auto" to phrase("自动（直连失败改走代理）"),
+                                        "direct" to phrase("仅直连"),
+                                        "proxy" to phrase("仅走代理"),
+                                    ),
+                                    selected = item.fetchMode,
+                                    onSelect = { onFetchMode(item.id, it) },
                                 )
                             }
                             Row {

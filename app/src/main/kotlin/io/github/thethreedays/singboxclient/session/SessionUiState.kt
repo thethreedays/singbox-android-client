@@ -33,6 +33,7 @@ data class SubscriptionRow(
     val usedBytes: Long = 0,
     val totalBytes: Long = 0,
     val expireEpochSec: Long? = null,
+    val fetchMode: String = "",
 )
 
 @Immutable
@@ -118,6 +119,10 @@ data class SessionUiState(
     val globalMode: Boolean = false,
     val shareLan: Boolean = false,
     val shareLanPort: Int = 10808,
+    val subscriptionFetchMode: String = "auto",
+    val subscriptionUserAgent: String = "default",
+    val urlTestUrl: String = "https://www.gstatic.com/generate_204",
+    val dnsUpstream: String = "https://1.1.1.1/dns-query",
     val activeGroupId: String? = null,
     val exitLooking: Boolean = false,
     val exitLookup: String? = null,

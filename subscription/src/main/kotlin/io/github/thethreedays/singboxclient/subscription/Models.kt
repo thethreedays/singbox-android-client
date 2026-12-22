@@ -125,6 +125,20 @@ data class UserSettings(
     val shareLan: Boolean = false,
     /** 共享端口。只在 [shareLan] 打开时写入配置。 */
     val shareLanPort: Int = 10808,
+    /**
+     * 订阅拉取默认自动：先直连，失败且隧道或本地代理可用时再走代理。
+     * 仅直连和仅代理都按用户选择，失败时不偷偷改道。
+     */
+    val subscriptionFetchMode: String = FetchPolicy.AUTO,
+    /** 订阅 User-Agent。默认用本应用自己的标识，需要时再换成 sing-box 或 clash-meta。 */
+    val subscriptionUserAgent: String = FetchPolicy.UA_DEFAULT,
+    /** 延迟探测地址。必须是 HTTPS，默认仍是原来的 gstatic 204。 */
+    val urlTestUrl: String = LatencyEndpoint.GOOGLE,
+    /**
+     * 加密 DNS 上游。空或默认值保持原来的 Cloudflare DoH。
+     * 只接受 https:// 与 tls://，明文 DNS 在写入前就会被拒绝。
+     */
+    val dnsUpstream: String = DnsUpstream.CLOUDFLARE,
 )
 
 @Serializable
@@ -141,6 +155,8 @@ data class StoredSubscription(
     val downloadBytes: Long = 0,
     val totalBytes: Long = 0,
     val expireEpochSec: Long? = null,
+    /** 空表示跟随当前配置的全局拉取方式。 */
+    val fetchMode: String = "",
 )
 
 @Serializable
