@@ -50,13 +50,16 @@ private enum class Tab(val label: String) {
 fun MainScreen(session: SessionController) {
     val state by session.state.collectAsStateWithLifecycle()
     var tabIndex by rememberSaveable { mutableIntStateOf(0) }
-    var showSettings by rememberSaveable { mutableStateOf(false) }
+    var settingsPage by rememberSaveable { mutableStateOf<String?>(null) }
+    var tileHint by rememberSaveable { mutableStateOf(false) }
     var editingNode by rememberSaveable { mutableStateOf<String?>(null) }
+    val showSettings = settingsPage != null
     val tab = Tab.entries[tabIndex]
+    val context = androidx.compose.ui.platform.LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(state.message) {
         val message = state.message ?: return@LaunchedEffect
-        snackbar.showSnackbar(message)
+        snackbar.showSnackbar(UiText.display(resolveLang(state.language), message))
         session.consumeMessage()
     }
     if (!state.loaded) {
@@ -71,9 +74,11 @@ fun MainScreen(session: SessionController) {
         return@AppLock
     }
     BackHandler(enabled = showSettings || editingNode != null) {
-        val next = OverlayBack.closeMain(showSettings, editingNode)
-        showSettings = next.first
-        editingNode = next.second
+        if (editingNode != null) {
+            editingNode = null
+        } else {
+            settingsPage = OverlayBack.closeSettings(settingsPage ?: "settings")
+        }
     }
     BoxWithConstraints {
     val wide = maxWidth >= 600.dp
@@ -89,18 +94,42 @@ fun MainScreen(session: SessionController) {
         val modifier = Modifier.weight(1f)
         when {
             editingNode != null -> NodeEditor(session, editingNode, modifier) { editingNode = null }
-            showSettings -> SettingsScreen(
+            settingsPage == "advanced" -> AdvancedSettingsScreen(
                 state = state,
                 onFakeIp = session::setFakeIp,
                 onDnsRace = session::setDnsRace,
+                onSplitDns = session::setSplitDns,
+                onTls = session::setTls,
+                onWebBlock = session::setWebContentBlocking,
+                onOpenRules = { settingsPage = "rules" },
+                onOpenSecurity = { settingsPage = "security" },
+                onOpenChain = { settingsPage = "chain" },
+                onOpenPerformance = { settingsPage = "speed" },
+                onBack = { settingsPage = "settings" },
+                modifier = modifier,
+            )
+            settingsPage == "diagnostics" -> DiagnosticsScreen(state, session, onBack = { settingsPage = "settings" }, modifier = modifier)
+            settingsPage == "rules" -> RuleSetScreen(state, session, modifier) { settingsPage = "advanced" }
+            settingsPage == "security" -> SecurityScreen(session, state, modifier) { settingsPage = "advanced" }
+            settingsPage == "chain" -> ChainScreen(state, session, modifier) { settingsPage = "advanced" }
+            settingsPage == "speed" -> PerformanceScreen(session, state, modifier) { settingsPage = "advanced" }
+            showSettings -> SettingsScreen(
+                state = state,
                 onInterval = session::setSubscriptionInterval,
                 onAppLock = session::setAppLock,
                 onSecure = session::setSecureScreen,
                 onTheme = session::setTheme,
                 onLanguage = session::setLanguage,
                 onPower = session::setPowerSaver,
-                onTls = session::setTls,
-                onBack = { showSettings = false },
+                onNotifications = session::setNotificationsEnabled,
+                onRequestNotifications = session::requestNotificationPermission,
+                onAddTile = {
+                    tileHint = !TileAdd.request(context)
+                },
+                tileHint = tileHint,
+                onOpenAdvanced = { settingsPage = "advanced" },
+                onOpenDiagnostics = { settingsPage = "diagnostics" },
+                onBack = { settingsPage = null },
                 modifier = modifier,
             )
             tab == Tab.Home -> HomeScreen(state, session::connect, session::disconnect, session::select, modifier)
@@ -109,7 +138,13 @@ fun MainScreen(session: SessionController) {
             }
             tab == Tab.Nodes -> NodeScreen(state, session::select, session::testLatency, onEdit = { editingNode = it }, onFavorite = session::toggleFavorite, modifier = modifier)
             tab == Tab.Traffic -> TrafficScreen(session, state, modifier)
-            tab == Tab.More -> MoreScreen(state, session, onOpenSettings = { showSettings = true }, modifier = modifier)
+            tab == Tab.More -> MoreScreen(
+                state,
+                session,
+                onOpenSettings = { settingsPage = "settings" },
+                onOpenDiagnostics = { settingsPage = "diagnostics" },
+                modifier = modifier,
+            )
         }
         }
     }

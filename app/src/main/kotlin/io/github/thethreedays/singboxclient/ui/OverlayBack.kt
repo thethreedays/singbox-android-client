@@ -11,5 +11,13 @@ internal object OverlayBack {
         return showSettings to editingNode
     }
 
+    /** 设置里的子页先回到设置首页，再按一次才关掉设置。 */
+    fun closeSettings(page: String): String? = when (page) {
+        "settings" -> null
+        "advanced", "diagnostics" -> "settings"
+        "rules", "security", "chain", "speed" -> "advanced"
+        else -> null
+    }
+
     fun closeMore(page: String): String = if (page != "menu") "menu" else page
 }

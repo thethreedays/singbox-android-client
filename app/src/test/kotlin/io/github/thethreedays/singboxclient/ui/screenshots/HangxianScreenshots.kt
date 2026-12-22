@@ -93,8 +93,10 @@ class HangxianScreenshots {
     @Test fun settings() = shot("05-settings") {
         SettingsScreen(
             state = lightHome,
-            onFakeIp = {}, onDnsRace = {}, onInterval = {}, onAppLock = {}, onSecure = {},
-            onTheme = {}, onLanguage = {}, onPower = {}, onTls = { _, _, _ -> }, onBack = {},
+            onInterval = {}, onAppLock = {}, onSecure = {},
+            onTheme = {}, onLanguage = {}, onPower = {},
+            onNotifications = {}, onRequestNotifications = {}, onAddTile = {}, tileHint = false,
+            onOpenAdvanced = {}, onOpenDiagnostics = {}, onBack = {},
         )
     }
 

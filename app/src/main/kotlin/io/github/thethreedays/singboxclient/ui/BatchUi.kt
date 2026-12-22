@@ -75,7 +75,7 @@ fun LeakScreen(session: SessionController, state: SessionUiState, modifier: Modi
             "The check sends one HTTPS GET with no cookie and one STUN Binding with no username. The server sees the tunnel exit IP. Connect first.",
         ))
         PrimaryButton(tx("开始检测", "Run check"), onClick = session::checkLeaks)
-        report?.let { Notice(it) }
+        report?.let { Notice(phrase(it)) }
         InputField(exitUrl, { exitUrl = it }, label = tx("出口 IP 地址", "Exit IP URL"), singleLine = true)
         InputField(stun, { stun = it }, label = "STUN", singleLine = true)
         TonalButton(tx("保存端点", "Save endpoints")) { session.setLeakEndpoints(exitUrl, stun, state.leakStunPort) }

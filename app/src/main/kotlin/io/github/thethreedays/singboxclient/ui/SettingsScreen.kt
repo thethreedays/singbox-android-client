@@ -1,6 +1,9 @@
 package io.github.thethreedays.singboxclient.ui
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -11,9 +14,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import io.github.thethreedays.singboxclient.core.CoreLimits
 import io.github.thethreedays.singboxclient.core.SingBoxPin
 import io.github.thethreedays.singboxclient.session.SessionUiState
@@ -21,20 +26,26 @@ import io.github.thethreedays.singboxclient.session.SessionUiState
 @Composable
 fun SettingsScreen(
     state: SessionUiState,
-    onFakeIp: (Boolean) -> Unit,
-    onDnsRace: (Boolean) -> Unit,
     onInterval: (Int) -> Unit,
     onAppLock: (Boolean) -> Unit,
     onSecure: (Boolean) -> Unit,
     onTheme: (String) -> Unit,
     onLanguage: (String) -> Unit,
     onPower: (Boolean) -> Unit,
-    onTls: (String, Boolean, Boolean) -> Unit,
+    onNotifications: (Boolean) -> Unit,
+    onRequestNotifications: () -> Unit,
+    onAddTile: () -> Unit,
+    tileHint: Boolean,
+    onOpenAdvanced: () -> Unit,
+    onOpenDiagnostics: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val memoryMb = CoreLimits.OOM_LIMIT_BYTES / (1024 * 1024)
+    val notificationsGranted = Build.VERSION.SDK_INT < 33 ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    LaunchedEffect(Unit) { /* 权限状态在重组时重读，从系统对话框回来后开关旁的说明会更新。 */ }
     Column(
         modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -48,16 +59,38 @@ fun SettingsScreen(
                 "These stay on, with no switch: full tunnel, DNS hijack, encrypted DNS, IPv6 in the tunnel, encrypted subscription storage, no plaintext logs, and no backup. Speed does not replace them.",
             ),
         )
+
+        SectionLabel(tx("连接与安全", "Connection & security"))
+        SupportText(
+            if (state.alwaysOn && state.blockWithoutVpn) {
+                tx("始终开启和未连接阻断都已指向航道。", "Always-on and block-without-VPN both point at this app.")
+            } else {
+                tx("始终开启或未连接阻断还没在系统里打开。", "Always-on or block-without-VPN is not on in system settings.")
+            },
+        )
+        PrimaryButton(tx("打开系统 VPN 设置", "Open system VPN settings")) {
+            context.startActivity(Intent(Settings.ACTION_VPN_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        SupportText(
+            tx(
+                "请在系统里打开“始终开启的 VPN”，并打开“封锁没有 VPN 的连接”。应用能做的是不留旁路；真正的断网保护要系统锁定模式一起才完整。",
+                "Turn on Always-on VPN and Block connections without VPN in system settings. The app leaves no bypass. Full leak protection still needs the system lockdown.",
+            ),
+        )
+        TonalButton(tx("添加快速设置磁贴", "Add Quick Settings tile"), onClick = onAddTile)
+        if (tileHint) {
+            SupportText(tx("下拉通知栏，打开编辑，把「航道」磁贴拖进去。", "Pull down the shade, open edit, and drag the Hangdao tile in."))
+        }
         ToggleCard(
             listOf(
                 ToggleSpec(
-                    title = "FakeIP",
+                    title = tx("通知", "Notifications"),
                     detail = tx(
-                        "默认关闭。打开后域名先答成保留地址，少一次真实解析；配错路由时应用会拿着假地址往外连。",
-                        "Off by default. Names first resolve to a reserved address. If routing is wrong, apps will try to send that fake address out.",
+                        "关闭后不再发起到期提醒。VPN 连着时，系统仍要求保留一条前台通知。",
+                        "When off, expiry reminders stop. Android still requires a foreground notification while the VPN is active.",
                     ),
-                    checked = state.fakeIp,
-                    onCheckedChange = onFakeIp,
+                    checked = state.notificationsEnabled,
+                    onCheckedChange = onNotifications,
                 ),
                 ToggleSpec(
                     title = tx("防截屏", "Block screenshots"),
@@ -69,6 +102,42 @@ fun SettingsScreen(
                     onCheckedChange = onSecure,
                 ),
                 ToggleSpec(
+                    title = tx("应用锁", "App lock"),
+                    detail = tx(
+                        "打开后，进入应用以及查看订阅、日志、面板都要生物识别或设备密码。隧道和后台刷新不因此停掉。",
+                        "Opening the app and viewing subscriptions, logs, or the panel then needs biometrics or the device PIN. The tunnel and background refresh keep running.",
+                    ),
+                    checked = state.appLock,
+                    onCheckedChange = onAppLock,
+                ),
+            ),
+        )
+        if (state.notificationsEnabled && !notificationsGranted) {
+            TonalButton(tx("授予通知权限", "Grant notification permission"), onClick = onRequestNotifications)
+        }
+
+        SectionLabel(tx("通用", "General"))
+        SectionLabel(tx("语言", "Language"))
+        ChoiceFlow(
+            options = listOf(
+                "system" to tx("跟随系统", "System"),
+                "zh" to "简体中文",
+                "zh-TW" to "繁體中文",
+                "en" to "English",
+                "ja" to "日本語",
+            ),
+            selected = state.language,
+            onSelect = onLanguage,
+        )
+        SectionLabel(tx("外观", "Appearance"))
+        SegmentedChoices(
+            options = listOf("system" to tx("跟随系统", "System"), "light" to tx("浅色", "Light"), "dark" to tx("深色", "Dark")),
+            selected = state.theme,
+            onSelect = onTheme,
+        )
+        ToggleCard(
+            listOf(
+                ToggleSpec(
                     title = tx("省电", "Battery saver"),
                     detail = tx(
                         "系统省电或屏幕关闭时，少做延迟探测，并把后台刷新的间隔拉长。",
@@ -79,17 +148,76 @@ fun SettingsScreen(
                 ),
             ),
         )
-        SectionLabel(tx("外观", "Appearance"))
+        SectionLabel(tx("订阅自动更新", "Subscription refresh"))
+        SupportText(tx("默认关闭。打开后按所选间隔在有网络且电量不低时刷新。失败会留下旧节点。", "Off by default. When on, refresh on the chosen interval if the network is up and the battery is not low. A failure keeps the old nodes."))
         SegmentedChoices(
-            options = listOf("system" to tx("跟随系统", "System"), "light" to tx("浅色", "Light"), "dark" to tx("深色", "Dark")),
-            selected = state.theme,
-            onSelect = onTheme,
+            options = listOf(0 to tx("关闭", "Off"), 6 to tx("6 小时", "6 h"), 12 to tx("12 小时", "12 h"), 24 to tx("24 小时", "24 h")).map { (hours, label) -> hours.toString() to label },
+            selected = state.subscriptionUpdateHours.toString(),
+            onSelect = { onInterval(it.toInt()) },
         )
-        SectionLabel(tx("语言", "Language"))
-        SegmentedChoices(
-            options = listOf("system" to tx("跟随系统", "System"), "zh" to "简体中文", "en" to "English"),
-            selected = state.language,
-            onSelect = onLanguage,
+
+        SectionLabel(tx("高级设置", "Advanced settings"))
+        MenuGroup(listOf(tx("路由、DNS、TLS 与核心", "Routing, DNS, TLS and core") to onOpenAdvanced))
+
+        SectionLabel(tx("诊断与支持", "Diagnostics & support"))
+        MenuGroup(listOf(tx("连接诊断", "Connection diagnostics") to onOpenDiagnostics))
+    }
+}
+
+@Composable
+fun AdvancedSettingsScreen(
+    state: SessionUiState,
+    onFakeIp: (Boolean) -> Unit,
+    onDnsRace: (Boolean) -> Unit,
+    onSplitDns: (Boolean) -> Unit,
+    onTls: (String, Boolean, Boolean) -> Unit,
+    onWebBlock: (Boolean) -> Unit,
+    onOpenRules: () -> Unit,
+    onOpenSecurity: () -> Unit,
+    onOpenChain: () -> Unit,
+    onOpenPerformance: () -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        BackButton(onBack)
+        Text(tx("高级设置", "Advanced settings"), style = MaterialTheme.typography.headlineSmall)
+        ToggleCard(
+            listOf(
+                ToggleSpec(
+                    title = tx("Web 内容拦截", "Web content blocking"),
+                    detail = tx(
+                        "打开后拦截广告、恶意软件和钓鱼域名。只增减这三份托管规则集，你自己加的规则集不动。",
+                        "Blocks ads, malware and phishing domains. Only the three managed rule sets change. Rule sets you added yourself stay.",
+                    ),
+                    checked = state.webContentBlocking,
+                    onCheckedChange = onWebBlock,
+                ),
+                ToggleSpec(
+                    title = "FakeIP",
+                    detail = tx(
+                        "默认关闭。打开后域名先答成保留地址，少一次真实解析；配错路由时应用会拿着假地址往外连。",
+                        "Off by default. Names first resolve to a reserved address. If routing is wrong, apps will try to send that fake address out.",
+                    ),
+                    checked = state.fakeIp,
+                    onCheckedChange = onFakeIp,
+                ),
+                ToggleSpec(
+                    title = tx("DNS 竞速", "DNS race"),
+                    detail = tx("两条 DoH 同时问，谁先给出可用答案用谁。两条都加密，所以默认开启。", "Two DoH resolvers are asked together. Both are encrypted, so this is on by default."),
+                    checked = state.dnsRace,
+                    onCheckedChange = onDnsRace,
+                ),
+                ToggleSpec(
+                    title = tx("分流 DNS", "Split DNS"),
+                    detail = tx("需要已经下载的中国大陆域名规则集。国内域名问国内 DoH，其余问境外 DoH，两边看不到对方的查询。", "Needs the downloaded CN domain rule set. CN names go to a domestic DoH, everything else to a foreign DoH."),
+                    checked = state.splitDns,
+                    onCheckedChange = onSplitDns,
+                ),
+            ),
         )
         SectionLabel(tx("TLS", "TLS"))
         SupportText(
@@ -117,44 +245,14 @@ fun SettingsScreen(
                     checked = state.postQuantum,
                     onCheckedChange = { onTls(state.utlsFingerprint, state.ech, it) },
                 ),
-                ToggleSpec(
-                    title = tx("应用锁", "App lock"),
-                    detail = tx(
-                        "打开后，进入应用以及查看订阅、日志、面板都要生物识别或设备密码。隧道和后台刷新不因此停掉。",
-                        "Opening the app and viewing subscriptions, logs, or the panel then needs biometrics or the device PIN. The tunnel and background refresh keep running.",
-                    ),
-                    checked = state.appLock,
-                    onCheckedChange = onAppLock,
-                ),
             ),
         )
-        SectionLabel(tx("订阅自动更新", "Subscription refresh"))
-        SupportText(tx("默认关闭。打开后按所选间隔在有网络且电量不低时刷新。失败会留下旧节点。", "Off by default. When on, refresh on the chosen interval if the network is up and the battery is not low. A failure keeps the old nodes."))
-        SegmentedChoices(
-            options = listOf(0 to tx("关闭", "Off"), 6 to tx("6 小时", "6 h"), 12 to tx("12 小时", "12 h"), 24 to tx("24 小时", "24 h")).map { (hours, label) -> hours.toString() to label },
-            selected = state.subscriptionUpdateHours.toString(),
-            onSelect = { onInterval(it.toInt()) },
-        )
-        ToggleCard(
+        MenuGroup(
             listOf(
-                ToggleSpec(
-                    title = tx("DNS 竞速", "DNS race"),
-                    detail = tx("两条 DoH 同时问，谁先给出可用答案用谁。两条都加密，所以默认开启。", "Two DoH resolvers are asked together. Both are encrypted, so this is on by default."),
-                    checked = state.dnsRace,
-                    onCheckedChange = onDnsRace,
-                ),
-            ),
-        )
-        PrimaryButton(
-            text = tx("打开系统 VPN 设置", "Open system VPN settings"),
-            onClick = {
-                context.startActivity(Intent(Settings.ACTION_VPN_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            },
-        )
-        SupportText(
-            tx(
-                "请在系统里打开“始终开启的 VPN”，并打开“封锁没有 VPN 的连接”。应用能做的是不留旁路；真正的断网保护要系统锁定模式一起才完整。",
-                "Turn on Always-on VPN and Block connections without VPN in system settings. The app leaves no bypass. Full leak protection still needs the system lockdown.",
+                tx("规则集", "Rule sets") to onOpenRules,
+                tx("TLS 规避与防泄漏", "TLS evasion & leak protection") to onOpenSecurity,
+                tx("链式代理", "Chain") to onOpenChain,
+                tx("核心调优", "Core tuning") to onOpenPerformance,
             ),
         )
     }

@@ -98,7 +98,7 @@ fun NodeScreen(
                                 title = node.name,
                                 subtitle = "${node.protocol} · ${node.endpoint}",
                                 region = node.region.ifBlank { NodeCatalog.region(node.name, node.endpoint) },
-                                latency = node.latencyLabel,
+                                latency = phrase(node.latencyLabel),
                                 latencyMs = node.latencyMs,
                                 selected = node.selected,
                                 favorite = node.favorite,

@@ -79,7 +79,7 @@ fun HomeScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("航道", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
+                Text(phrase("航道"), style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
                 StatusPill(statusLabel(state), connected)
             }
             Spacer(Modifier.height(18.dp))
@@ -229,9 +229,10 @@ private fun StatusMark(connected: Boolean, action: String, onClick: () -> Unit) 
     }
 }
 
+@Composable
 private fun statusLabel(state: SessionUiState): String = when (state.status) {
-    EngineStatus.Stopped -> "未连接"
-    EngineStatus.Starting -> "正在连接"
-    EngineStatus.Started -> "已连接"
-    EngineStatus.Stopping -> "正在断开"
+    EngineStatus.Stopped -> phrase("未连接")
+    EngineStatus.Starting -> phrase("正在连接")
+    EngineStatus.Started -> phrase("已连接")
+    EngineStatus.Stopping -> phrase("正在断开")
 }

@@ -49,6 +49,7 @@ fun MoreScreen(
     state: SessionUiState,
     session: SessionController,
     onOpenSettings: () -> Unit,
+    onOpenDiagnostics: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var page by remember { mutableStateOf("menu") }
@@ -89,6 +90,7 @@ fun MoreScreen(
                         tx("性能", "Performance") to { page = "speed" },
                         tx("日常", "Daily") to { page = "daily" },
                         tx("泄漏自检", "Leak check") to { page = "leak" },
+                        tx("连接诊断", "Connection diagnostics") to onOpenDiagnostics,
                     ),
                     tx("配置", "Setup") to listOf(
                         tx("链式代理", "Chain") to { page = "chain" },
@@ -172,7 +174,7 @@ internal fun TrafficPage(
         }
         item { SpeedCard(traffic) }
         if (!trafficAvailable) {
-            item { SupportText("没有链接 libbox 时这里没有实时数据。不会去建一个空隧道凑数。") }
+            item { SupportText(phrase("没有链接 libbox 时这里没有实时数据。不会去建一个空隧道凑数。")) }
         }
         items(connections, key = { it.id }) { connection ->
             ConnectionRow(connection) { onClose(connection.id) }
@@ -349,7 +351,7 @@ internal fun LogPage(
 }
 
 @Composable
-private fun RuleSetScreen(
+internal fun RuleSetScreen(
     state: SessionUiState,
     session: SessionController,
     modifier: Modifier,
@@ -364,24 +366,29 @@ private fun RuleSetScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         BackButton(onBack)
-        Text("规则集", style = MaterialTheme.typography.headlineSmall)
-        SupportText("建议不会自动启用。直连只在你添加之后生效，而且流量仍然先进入隧道。")
+        Text(phrase("规则集"), style = MaterialTheme.typography.headlineSmall)
+        SupportText(phrase("建议不会自动启用。直连只在你添加之后生效，而且流量仍然先进入隧道。"))
         state.ruleSets.forEach { item ->
             GroupCard(contentPadding = PaddingValues(16.dp)) {
-                Text(item.title, style = MaterialTheme.typography.titleMedium)
-                Text("${outboundLabel(item.outbound, state)} · ${item.detail}", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(phrase(item.title), style = MaterialTheme.typography.titleMedium)
+                Text("${outboundLabel(item.outbound, state)} · ${phrase(item.detail)}", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 ChoiceFlow(choices, item.outbound) { session.setRuleOutbound(item.id, it) }
-                TextButton(onClick = { session.removeRuleSet(item.id) }) { Text("删除") }
+                TextButton(onClick = { session.removeRuleSet(item.id) }) { Text(phrase("删除")) }
             }
         }
-        SectionLabel("建议")
+        SectionLabel(phrase("建议"))
         RuleSetPresets.all.forEachIndexed { index, preset ->
-            TonalButton("添加${preset.title}（${outboundLabel(preset.outbound, state)}）") { session.addPreset(index) }
+            val outboundZh = when (preset.outbound) {
+                "direct" -> "直连"
+                "block" -> "拦截"
+                else -> "代理"
+            }
+            TonalButton(phrase("添加${preset.title}（$outboundZh）")) { session.addPreset(index) }
         }
-        InputField(url, { url = it }, label = "HTTPS .srs 地址", singleLine = true)
-        InputField(pin, { pin = it }, label = "SHA-256（可空，添加后会记下实际值）", singleLine = true)
+        InputField(url, { url = it }, label = phrase("HTTPS .srs 地址"), singleLine = true)
+        InputField(pin, { pin = it }, label = phrase("SHA-256（可空，添加后会记下实际值）"), singleLine = true)
         ChoiceFlow(choices, outbound) { outbound = it }
-        PrimaryButton("添加并下载") {
+        PrimaryButton(phrase("添加并下载")) {
             session.addRuleSet(url, outbound, title = "", tag = "", pin = pin)
             url = ""
             pin = ""
@@ -406,30 +413,30 @@ private fun PanelScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             BackButton(onBack)
-            Text("机场面板", style = MaterialTheme.typography.headlineSmall)
-            SupportText("目前对接 V2Board 和 Xboard。令牌加密保存，密码只用于这一次登录。")
+            Text(phrase("机场面板"), style = MaterialTheme.typography.headlineSmall)
+            SupportText(phrase("目前对接 V2Board 和 Xboard。令牌加密保存，密码只用于这一次登录。"))
             if (state.panelEmail != null) {
                 GroupCard(contentPadding = PaddingValues(16.dp)) {
                     Text(state.panelEmail, style = MaterialTheme.typography.titleMedium)
-                    Text(state.panelPlan ?: "套餐未知", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(state.panelUsage ?: "流量未知", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(state.panelPlan ?: phrase("套餐未知"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(state.panelUsage ?: phrase("流量未知"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     state.panelNotices.forEach { notice -> Text(notice) }
                 }
-                PrimaryButton("导入订阅", onClick = session::importPanelSubscription)
+                PrimaryButton(phrase("导入订阅"), onClick = session::importPanelSubscription)
                 TonalButton(tx("在浏览器里续费", "Renew in the browser"), onClick = session::openPanelSite)
-                DangerButton("退出", onClick = session::logoutPanel)
+                DangerButton(phrase("退出"), onClick = session::logoutPanel)
             } else {
-                InputField(base, { base = it }, label = "面板地址", singleLine = true)
-                InputField(email, { email = it }, label = "邮箱", singleLine = true)
+                InputField(base, { base = it }, label = phrase("面板地址"), singleLine = true)
+                InputField(email, { email = it }, label = phrase("邮箱"), singleLine = true)
                 InputField(
                     password,
                     { password = it },
-                    label = "密码",
+                    label = phrase("密码"),
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 )
-                PrimaryButton("登录") {
+                PrimaryButton(phrase("登录")) {
                     session.loginPanel(base, email, password)
                     password = ""
                 }
@@ -438,13 +445,15 @@ private fun PanelScreen(
     }
 }
 
+@Composable
 private fun ruleOutbounds(state: SessionUiState): List<Pair<String, String>> =
-    listOf("direct" to "直连", "proxy" to "代理", "block" to "拦截") +
+    listOf("direct" to phrase("直连"), "proxy" to phrase("代理"), "block" to phrase("拦截")) +
         state.groups.map { ("g-" + it.id.take(14)) to it.name }
 
+@Composable
 private fun outboundLabel(value: String, state: SessionUiState): String = when (value) {
-    "direct" -> "直连"
-    "block" -> "拦截"
-    "proxy" -> "代理"
+    "direct" -> phrase("直连")
+    "block" -> phrase("拦截")
+    "proxy" -> phrase("代理")
     else -> state.groups.firstOrNull { "g-" + it.id.take(14) == value }?.name ?: value
 }

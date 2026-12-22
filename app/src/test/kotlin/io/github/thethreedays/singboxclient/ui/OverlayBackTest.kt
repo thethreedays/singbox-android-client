@@ -22,4 +22,15 @@ class OverlayBackTest {
         assertEquals("menu", OverlayBack.closeMore("editor"))
         assertEquals("menu", OverlayBack.closeMore("menu"))
     }
+
+    @Test
+    fun backClosesSettingsChildrenBeforeSettings() {
+        assertEquals("settings", OverlayBack.closeSettings("advanced"))
+        assertEquals("settings", OverlayBack.closeSettings("diagnostics"))
+        assertEquals("advanced", OverlayBack.closeSettings("rules"))
+        assertEquals("advanced", OverlayBack.closeSettings("security"))
+        assertEquals("advanced", OverlayBack.closeSettings("chain"))
+        assertEquals("advanced", OverlayBack.closeSettings("speed"))
+        assertEquals(null, OverlayBack.closeSettings("settings"))
+    }
 }

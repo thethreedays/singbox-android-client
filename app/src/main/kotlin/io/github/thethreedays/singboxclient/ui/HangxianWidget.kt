@@ -28,26 +28,27 @@ import io.github.thethreedays.singboxclient.session.TunnelSignals
 class HangxianWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val connected = TunnelSignals.read(context)
+        val lang = resolveLang(tileLanguage(context))
         provideContent {
             GlanceTheme {
-                WidgetBody(connected)
+                WidgetBody(connected, lang)
             }
         }
     }
 }
 
 @Composable
-private fun WidgetBody(connected: Boolean) {
+private fun WidgetBody(connected: Boolean, lang: String) {
     Column(
         modifier = GlanceModifier.fillMaxSize().padding(12.dp).clickable(androidx.glance.appwidget.action.actionRunCallback<ToggleTunnel>()),
         verticalAlignment = Alignment.CenterVertically,
         horizontalAlignment = Alignment.Start,
     ) {
-        Text("航道")
+        Text(UiText.display(lang, "航道"))
         Spacer(GlanceModifier.height(4.dp))
-        Text(if (connected) "保护中" else "未连接")
+        Text(UiText.display(lang, if (connected) "保护中" else "未连接"))
         Spacer(GlanceModifier.height(4.dp))
-        Text(if (connected) "点按断开" else "点按连接")
+        Text(UiText.display(lang, if (connected) "点按断开" else "点按连接"))
     }
 }
 

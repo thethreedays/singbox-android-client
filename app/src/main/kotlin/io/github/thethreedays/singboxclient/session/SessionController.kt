@@ -34,6 +34,7 @@ import io.github.thethreedays.singboxclient.subscription.StoredProfile
 import io.github.thethreedays.singboxclient.subscription.ProxyNode
 import io.github.thethreedays.singboxclient.subscription.RefreshPolicy
 import io.github.thethreedays.singboxclient.subscription.RuleSetPresets
+import io.github.thethreedays.singboxclient.subscription.WebContentBlocking
 import io.github.thethreedays.singboxclient.subscription.StoredRuleSet
 import io.github.thethreedays.singboxclient.subscription.StoredSubscription
 import io.github.thethreedays.singboxclient.subscription.SubscriptionParseException
@@ -105,6 +106,8 @@ class SessionController(
 
     private val vpnRequests = MutableSharedFlow<Intent>(extraBufferCapacity = 1)
     val vpnPermission: SharedFlow<Intent> = vpnRequests.asSharedFlow()
+    private val notificationRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val notificationPermission: SharedFlow<Unit> = notificationRequests.asSharedFlow()
 
     val logHub: LogHub get() = logs
     val trafficDays get() = trafficHistory.recent
@@ -398,8 +401,123 @@ class SessionController(
     }
 
     fun setLanguage(mode: String) {
-        if (mode !in setOf("system", "zh", "en")) return
+        if (mode !in setOf("system", "zh", "zh-TW", "en", "ja")) return
         updateBook { it.copy(language = mode) }
+    }
+
+    fun setNotificationsEnabled(enabled: Boolean) {
+        updateBook { it.copy(notificationsEnabled = enabled) }
+        if (enabled) requestNotificationPermission()
+    }
+
+    fun requestNotificationPermission() {
+        notificationRequests.tryEmit(Unit)
+    }
+
+    fun setWebContentBlocking(enabled: Boolean) {
+        scope.launch {
+            states.update { it.copy(busy = true, message = null) }
+            try {
+                if (enabled) {
+                    // 只补托管标签。用户自己加的规则集留着。
+                    for (preset in WebContentBlocking.missing(snapshot.ruleSets)) {
+                        installRuleSet(
+                            id = ProfileEditor.subscriptionIdForUrl(preset.httpsUrl),
+                            url = preset.httpsUrl,
+                            outbound = preset.outbound,
+                            title = preset.title,
+                            tag = preset.tag,
+                            pin = null,
+                            intervalHours = 24,
+                        )
+                    }
+                } else {
+                    val managed = WebContentBlocking.managed(snapshot.ruleSets)
+                    managed.forEach { rules.delete(it.fileName) }
+                    val ids = managed.map { it.id }.toSet()
+                    mutate { current -> current.copy(ruleSets = current.ruleSets.filter { it.id !in ids }) }
+                    syncSchedule()
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                message(safeMessage(error))
+            } finally {
+                states.update { it.copy(busy = false) }
+            }
+        }
+    }
+
+    fun runDiagnostics() {
+        if (states.value.diagnosing) return
+        scope.launch {
+            states.update { it.copy(diagnosing = true) }
+            try {
+                refreshSecurity()
+                val node = diagnosticNode()
+                val resolved = ArrayList<String>()
+                var resolveError: String? = null
+                if (node != null) {
+                    try {
+                        val addresses = withContext(Dispatchers.IO) {
+                            java.net.InetAddress.getAllByName(node.server).mapNotNull { it.hostAddress }
+                        }
+                        resolved += addresses
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        resolveError = error.message ?: "域名无法解析"
+                    }
+                }
+                var latency: Long? = null
+                var latencyError: String? = null
+                if (node != null) {
+                    try {
+                        latency = tcpRttMillis(node.server, node.port)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        latencyError = error.message ?: "节点端口没有响应"
+                    }
+                }
+                var leak: LeakProbe.Report? = null
+                var leakError: String? = null
+                if (TunnelRuntime.state.value.status == EngineStatus.Started) {
+                    try {
+                        leak = LeakProbe(appContext).run(book.leakExitUrl, book.leakStunHost, book.leakStunPort)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        leakError = safeMessage(error)
+                    }
+                }
+                val steps = ConnectionDiagnostics.evaluate(
+                    DiagInput(
+                        vpnGranted = VpnService.prepare(appContext) == null,
+                        alwaysOn = lockdownState.alwaysOn,
+                        blockWithoutVpn = lockdownState.blockWithoutVpn,
+                        status = TunnelRuntime.state.value.status,
+                        libboxLinked = TunnelRuntime.host?.capabilities?.libboxLinked == true,
+                        nodeName = node?.name,
+                        nodeServer = node?.server,
+                        resolved = resolved,
+                        resolveError = resolveError,
+                        latencyMs = latency,
+                        latencyError = latencyError,
+                        leak = leak,
+                        leakError = leakError,
+                    ),
+                )
+                states.update { it.copy(diagnostics = steps) }
+            } finally {
+                states.update { it.copy(diagnosing = false) }
+            }
+        }
+    }
+
+    private fun diagnosticNode(): ProxyNode? {
+        val id = if (snapshot.autoSelect) snapshot.recommendedNodeId else snapshot.selectedNodeId
+        return snapshot.nodes.firstOrNull { it.id == id } ?: snapshot.nodes.firstOrNull()
     }
 
     fun setPowerSaver(enabled: Boolean) = updateBook { it.copy(powerSaver = enabled) }
@@ -1123,7 +1241,8 @@ class SessionController(
             if (notice.body.isBlank()) notice.title else "${notice.title}：${notice.body}"
         }
         io.github.thethreedays.singboxclient.core.ExpiryReminder.message(account.expireAtEpochSec, System.currentTimeMillis() / 1000)?.let { reminder ->
-            ExpiryNotifier.show(appContext, reminder)
+            // 前台 VPN 通知是系统要求的。这里只控制到期这类可关闭的提醒。
+            if (book.notificationsEnabled) ExpiryNotifier.show(appContext, reminder)
             // 通知权限可能被拒。到期文案同时放进面板提示，打开应用就能看见。
             if (reminder !in panelNotices) panelNotices = panelNotices + reminder
         }
@@ -1373,6 +1492,8 @@ class SessionController(
             loaded = current.loaded,
             testing = current.testing,
             message = current.message,
+            diagnosing = current.diagnosing,
+            diagnostics = current.diagnostics,
             libboxLinked = TunnelRuntime.host?.capabilities?.libboxLinked == true,
             trafficAvailable = TunnelRuntime.host?.capabilities?.traffic == true,
             status = engineState.status,
@@ -1388,6 +1509,8 @@ class SessionController(
             theme = book.theme,
             language = book.language,
             powerSaver = book.powerSaver,
+            notificationsEnabled = book.notificationsEnabled,
+            webContentBlocking = WebContentBlocking.enabled(snapshot.ruleSets),
             utlsFingerprint = snapshot.settings.utlsFingerprint,
             ech = snapshot.settings.ech,
             postQuantum = snapshot.settings.postQuantum,

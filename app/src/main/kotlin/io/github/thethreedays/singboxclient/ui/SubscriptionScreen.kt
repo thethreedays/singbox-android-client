@@ -103,7 +103,7 @@ internal fun SubscriptionPage(
                     GroupCard {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(item.name, style = MaterialTheme.typography.titleMedium)
-                            Text(item.detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(phrase(item.detail), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Row {
                                 if (item.remote) {
                                     TextButton(onClick = { onRefresh(item.id) }) { Text(tx("刷新", "Refresh")) }

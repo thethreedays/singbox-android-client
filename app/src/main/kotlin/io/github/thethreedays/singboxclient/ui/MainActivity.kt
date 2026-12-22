@@ -55,6 +55,9 @@ class MainActivity : FragmentActivity() {
                         androidx.compose.runtime.LaunchedEffect(session) {
                             session.vpnPermission.collect { vpnPermission.launch(it) }
                         }
+                        androidx.compose.runtime.LaunchedEffect(session) {
+                            session.notificationPermission.collect { askNotifications() }
+                        }
                         MainScreen(session)
                     }
                 }
@@ -66,14 +69,18 @@ class MainActivity : FragmentActivity() {
     override fun onStart() {
         super.onStart()
         // API 33 以下没有运行时通知权限。申请放在 onStart，避免 onCreate 期间 launch。
-        if (!askedNotifications &&
-            Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
+        // 默认打开通知。用户关掉之后，启动时不再反复弹权限框。
+        if (!askedNotifications && session.state.value.notificationsEnabled) {
             askedNotifications = true
-            // FragmentActivity 要求 requestCode 落在低 16 位。Activity Result API 生成的码会超出，申请通知权限会直接崩。
-            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFICATION_REQUEST)
+            askNotifications()
         }
+    }
+
+    private fun askNotifications() {
+        if (Build.VERSION.SDK_INT < 33) return
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+        // FragmentActivity 要求 requestCode 落在低 16 位。Activity Result API 生成的码会超出，申请通知权限会直接崩。
+        ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFICATION_REQUEST)
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
