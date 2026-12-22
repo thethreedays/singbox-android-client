@@ -140,10 +140,3 @@ object V2BoardPanel : PanelAdapter {
         return value.longOrNull ?: value.contentOrNull?.toLongOrNull()
     }
 }
-
-/** 给后面的面板留的注册表。按 id 查找，找不到就用 V2Board，因为这是目前唯一实现。 */
-object PanelAdapters {
-    private val all: List<PanelAdapter> = listOf(V2BoardPanel)
-
-    fun byId(id: String): PanelAdapter = all.firstOrNull { it.id == id } ?: V2BoardPanel
-}

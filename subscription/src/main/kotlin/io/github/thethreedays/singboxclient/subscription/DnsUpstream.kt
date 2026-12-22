@@ -43,11 +43,6 @@ object DnsUpstream {
         }
     }
 
-    fun isDefault(url: String?): Boolean {
-        val normalized = normalize(url)
-        return normalized == CLOUDFLARE || normalized == "https://cloudflare-dns.com/dns-query"
-    }
-
     private fun parseDoh(url: String): Parsed? {
         val uri = runCatching { URI(url) }.getOrNull() ?: return null
         if (uri.scheme != "https" || uri.userInfo != null) return null

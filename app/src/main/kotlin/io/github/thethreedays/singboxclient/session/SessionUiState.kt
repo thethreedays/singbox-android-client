@@ -50,12 +50,6 @@ data class ProfileRow(val id: String, val name: String, val active: Boolean)
 @Immutable
 data class GroupRow(val id: String, val name: String, val kind: String, val members: Int)
 
-@Immutable
-data class DayTraffic(val day: Long, val up: Long, val down: Long, val nodes: List<NodeTraffic>)
-
-@Immutable
-data class NodeTraffic(val nodeId: String, val name: String, val up: Long, val down: Long)
-
 data class SessionUiState(
     val busy: Boolean = false,
     /** 第一次读配置册完成之前为 false。导入时的 busy 不能拿来挡引导页，否则每次刷新都会闪回启动页。 */
@@ -99,7 +93,6 @@ data class SessionUiState(
     val autoConnectUntrusted: Boolean = false,
     val useRawConfig: Boolean = false,
     val panelNotices: List<String> = emptyList(),
-    val duressSet: Boolean = false,
     val alwaysOn: Boolean = false,
     val blockWithoutVpn: Boolean = false,
     val captivePortal: Boolean = false,

@@ -27,15 +27,6 @@ object NodeDedup {
         node.alterId.toString(),
     ).joinToString("\u001f")
 
-    fun dedupe(nodes: List<ProxyNode>): Pair<List<ProxyNode>, Int> {
-        val seen = HashSet<String>()
-        val kept = ArrayList<ProxyNode>(nodes.size)
-        for (node in nodes) {
-            if (seen.add(key(node))) kept += node
-        }
-        return kept to (nodes.size - kept.size)
-    }
-
     /** 去掉重复节点，并把选中、收藏、置顶、链路和策略组里的旧 id 改到留下的那个。 */
     fun apply(snapshot: ProfileSnapshot): Pair<ProfileSnapshot, Int> {
         val keptByKey = LinkedHashMap<String, ProxyNode>()

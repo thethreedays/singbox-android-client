@@ -1008,10 +1008,6 @@ class SessionController(
 
     fun shouldConnectOnBoot(): Boolean = book.autoConnectBoot
 
-    suspend fun awaitReady() {
-        ready.await()
-    }
-
     fun connectOnBoot(onDone: () -> Unit) {
         scope.launch {
             try {
@@ -1767,7 +1763,6 @@ class SessionController(
             autoConnectUntrusted = book.autoConnectUntrusted,
             useRawConfig = snapshot.useRawConfig,
             panelNotices = panelNotices,
-            duressSet = book.duressHash.isNotBlank(),
             alwaysOn = lockdownState.alwaysOn,
             blockWithoutVpn = lockdownState.blockWithoutVpn,
             captivePortal = captivePortal,

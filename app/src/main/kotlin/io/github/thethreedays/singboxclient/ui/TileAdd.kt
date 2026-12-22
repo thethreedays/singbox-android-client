@@ -14,7 +14,8 @@ object TileAdd {
     fun supportsSystemPrompt(sdk: Int = Build.VERSION.SDK_INT): Boolean = sdk >= 33
 
     fun request(context: Context, onResult: (Int) -> Unit = {}): Boolean {
-        if (!supportsSystemPrompt()) return false
+        // 直接比较 SDK，lint 才能看到 API 33 的调用已经被挡住。
+        if (Build.VERSION.SDK_INT < 33) return false
         val manager = context.getSystemService(StatusBarManager::class.java) ?: return false
         val component = ComponentName(context, HangxianTile::class.java)
         val icon = Icon.createWithResource(context, R.drawable.ic_launcher)

@@ -46,8 +46,6 @@ fun readLimited(input: InputStream, maxBytes: Int = io.github.thethreedays.singb
     return output.toByteArray()
 }
 
-fun readLimitedUtf8(bytes: ByteArray): String = bytes.toString(Charsets.UTF_8)
-
 private class ByteArrayOutputStreamBounded(
     private val maxBytes: Int,
 ) : java.io.ByteArrayOutputStream(minOf(maxBytes, 64 * 1024)) {
