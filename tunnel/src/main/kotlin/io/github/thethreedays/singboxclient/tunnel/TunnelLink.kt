@@ -262,6 +262,12 @@ object TunnelLink {
     private var service: Messenger? = null
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            // onBind 在 action 对不上时会返回 null。Messenger(null) 之后 send 会直接 NPE，
+            // 界面进程刚起来就会被这条主线程回调打死。
+            if (binder == null) {
+                service = null
+                return
+            }
             val messenger = Messenger(binder)
             service = messenger
             val register = Message.obtain(null, TunnelMessages.REGISTER)
@@ -321,6 +327,9 @@ object TunnelLink {
             messenger.send(message)
             true
         } catch (_: RemoteException) {
+            false
+        } catch (_: RuntimeException) {
+            // Messenger 在 binder 无效时抛 NPE，不能让它冒出主线程。
             false
         }
     }

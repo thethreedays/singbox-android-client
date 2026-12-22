@@ -111,6 +111,7 @@ dependencies {
     implementation(project(":tunnel"))
     if (rootProject.file("core-libbox/libs/libbox.aar").exists()) {
         implementation(project(":core-libbox"))
+        implementation(files("../core-libbox/libs/libbox.aar"))
     } else {
         implementation(project(":core-stub"))
     }
@@ -137,4 +138,6 @@ dependencies {
     debugImplementation(libs.leakcanary)
     implementation(libs.androidx.profileinstaller)
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
 }

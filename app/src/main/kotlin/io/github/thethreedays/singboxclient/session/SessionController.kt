@@ -86,6 +86,11 @@ class SessionController(
     private var testJob: Job? = null
     private var panel: StoredPanel? = null
     private var panelSubscribeUrl: String? = null
+    // publish() 会在构造期间被 Main.immediate 立刻跑到。这三项必须先初始化，
+    // 否则 panelNotices 还是 null，SessionUiState 的非空检查会把进程打死。
+    private var panelUsage: String? = null
+    private var panelPlanName: String? = null
+    private var panelNotices: List<String> = emptyList()
     private val ready = CompletableDeferred<Unit>()
     private var watchedEngine: BoxEngine? = null
     private var engineJob: Job? = null
@@ -1074,10 +1079,6 @@ class SessionController(
         publish()
         if (announce) message("已登录面板")
     }
-
-    private var panelUsage: String? = null
-    private var panelPlanName: String? = null
-    private var panelNotices: List<String> = emptyList()
 
     private fun formatUsage(upload: Long, download: Long, total: Long): String {
         val used = upload + download

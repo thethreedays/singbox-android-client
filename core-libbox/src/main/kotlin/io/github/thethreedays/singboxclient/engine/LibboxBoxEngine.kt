@@ -14,14 +14,10 @@ import io.github.thethreedays.singboxclient.core.UrlTestResult
 import io.nekohasekai.libbox.CommandClient
 import io.nekohasekai.libbox.CommandClientHandler
 import io.nekohasekai.libbox.CommandClientOptions
-import io.nekohasekai.libbox.CommandConnections
-import io.nekohasekai.libbox.CommandGroup
-import io.nekohasekai.libbox.CommandLog
 import io.nekohasekai.libbox.CommandServer
 import io.nekohasekai.libbox.CommandServerHandler
-import io.nekohasekai.libbox.CommandStatus
-import io.nekohasekai.libbox.ConnectionEventClosed
 import io.nekohasekai.libbox.ConnectionEvents
+import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.libbox.LogIterator
 import io.nekohasekai.libbox.OutboundGroupIterator
 import io.nekohasekai.libbox.OutboundGroupItemIterator
@@ -30,9 +26,6 @@ import io.nekohasekai.libbox.SetupOptions
 import io.nekohasekai.libbox.StatusMessage
 import io.nekohasekai.libbox.StringIterator
 import io.nekohasekai.libbox.SystemProxyStatus
-import io.nekohasekai.libbox.newCommandClient
-import io.nekohasekai.libbox.newCommandServer
-import io.nekohasekai.libbox.setup
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -74,31 +67,17 @@ internal class LibboxBoxEngine(
     override suspend fun start(configJson: String) = withContext(Dispatchers.IO) {
         states.value = EngineState(EngineStatus.Starting)
         ensureSetup()
-        val server = checkNotNull(newCommandServer(this@LibboxBoxEngine, LibboxPlatform(context, bridge)))
+        val server = checkNotNull(Libbox.newCommandServer(this@LibboxBoxEngine, LibboxPlatform(context, bridge)))
         commandServer = server
         server.start()
-        server.startOrReloadService(
-            configJson,
-            OverrideOptions(
-                autoRedirect = false,
-                includePackage = emptyList(),
-                excludePackage = emptyList(),
-            ),
-        )
+        server.startOrReloadService(configJson, emptyOverrideOptions())
         commandClient = connectGroupClient()
         states.value = EngineState(EngineStatus.Started)
     }
 
     override suspend fun reload(configJson: String) = withContext(Dispatchers.IO) {
         val server = commandServer ?: return@withContext start(configJson)
-        server.startOrReloadService(
-            configJson,
-            OverrideOptions(
-                autoRedirect = false,
-                includePackage = emptyList(),
-                excludePackage = emptyList(),
-            ),
-        )
+        server.startOrReloadService(configJson, emptyOverrideOptions())
     }
 
     override suspend fun stop() = withContext(Dispatchers.IO) {
@@ -133,7 +112,10 @@ internal class LibboxBoxEngine(
 
     override fun serviceReload() = Unit
 
-    override fun getSystemProxyStatus(): SystemProxyStatus = SystemProxyStatus(false, false)
+    override fun getSystemProxyStatus(): SystemProxyStatus = SystemProxyStatus().apply {
+        available = false
+        enabled = false
+    }
 
     override fun setSystemProxyEnabled(enabled: Boolean) = Unit
 
@@ -148,13 +130,13 @@ internal class LibboxBoxEngine(
     private fun connectGroupClient(): CommandClient {
         // v1.14.9 的 CommandClientOptions.commands 是未导出字段，用 addCommand 追加。
         val options = CommandClientOptions()
-        options.addCommand(CommandLog)
-        options.addCommand(CommandStatus)
-        options.addCommand(CommandGroup)
-        options.addCommand(CommandConnections)
+        options.addCommand(Libbox.CommandLog)
+        options.addCommand(Libbox.CommandStatus)
+        options.addCommand(Libbox.CommandGroup)
+        options.addCommand(Libbox.CommandConnections)
         // 1 秒。状态里的 uplink/downlink 是这个间隔内的字节数，直接当成每秒速度，不再做第二次差分。
         options.statusInterval = CoreLimits.TRAFFIC_INTERVAL_NS
-        val client = checkNotNull(newCommandClient(GroupHandler(), options))
+        val client = checkNotNull(Libbox.newCommandClient(GroupHandler(), options))
         client.connect()
         return client
     }
@@ -220,7 +202,7 @@ internal class LibboxBoxEngine(
             val iterator = events.iterator()
             while (iterator.hasNext()) {
                 val event = iterator.next() ?: continue
-                if (event.type == ConnectionEventClosed) {
+                if (event.type.toLong() == Libbox.ConnectionEventClosed) {
                     activeConnections.remove(event.id)
                     continue
                 }
@@ -254,31 +236,37 @@ internal class LibboxBoxEngine(
             val base = context.noBackupFilesDir
             val working = File(base, "libbox-work").apply { mkdirs() }
             val temp = File(base, "libbox-tmp").apply { mkdirs() }
-            setup(
-                SetupOptions(
-                    basePath = base.absolutePath,
-                    workingPath = working.absolutePath,
-                    tempPath = temp.absolutePath,
+            Libbox.setup(
+                SetupOptions().apply {
+                    basePath = base.absolutePath
+                    workingPath = working.absolutePath
+                    tempPath = temp.absolutePath
                     // Go 在部分 Android 机型上有栈登记问题，官方要求打开这个补丁，否则核心会随机崩。
-                    fixAndroidStack = true,
-                    commandServerListenPort = 0,
-                    commandServerSecret = "",
-                    logMaxLines = CoreLimits.LOG_MAX_LINES,
+                    fixAndroidStack = true
+                    commandServerListenPort = 0
+                    commandServerSecret = ""
+                    logMaxLines = CoreLimits.LOG_MAX_LINES.toLong()
                     // 调试包也不打开核心 debug。那一级别会把拨号目标写进崩溃日志文件。
-                    debug = false,
-                    crashReportSource = "hangxian",
-                    appVersion = "1",
-                    appMarketingVersion = "0.1.0",
-                    oomKillerEnabled = true,
-                    oomKillerDisabled = false,
-                    oomMemoryLimit = CoreLimits.OOM_LIMIT_BYTES,
-                    powerReportEnabled = false,
+                    debug = false
+                    crashReportSource = "hangxian"
+                    appVersion = "1"
+                    appMarketingVersion = "0.1.0"
+                    oomKillerEnabled = true
+                    oomKillerDisabled = false
+                    oomMemoryLimit = CoreLimits.OOM_LIMIT_BYTES
+                    powerReportEnabled = false
                     // 不写厂商和型号。平台元数据不是转发所必需的，少一份设备指纹。
-                    platformMetadata = """{"os":"android"}""",
-                ),
+                    platformMetadata = """{"os":"android"}"""
+                },
             )
             setupReady = true
         }
+    }
+
+    private fun emptyOverrideOptions(): OverrideOptions = OverrideOptions().apply {
+        autoRedirect = false
+        includePackage = stringIteratorOf(emptyList())
+        excludePackage = stringIteratorOf(emptyList())
     }
 
     private companion object {

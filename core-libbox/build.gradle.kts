@@ -17,6 +17,7 @@ android {
 dependencies {
     implementation(project(":core-api"))
     implementation(libs.kotlinx.coroutines.android)
-    // 只在 settings.gradle.kts 发现这个文件时，本模块才会被 include。
-    implementation(files("libs/libbox.aar"))
+    // AGP 8 不允许 Android library 再打包本地 AAR。编译期只引用类型，
+    // 真正的 classes 和 jni 由 app 模块 implementation 同一份 libbox.aar。
+    compileOnly(files("libs/libbox.aar"))
 }
