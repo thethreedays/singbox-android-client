@@ -20,82 +20,101 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 
 /**
- * 颜色、字体、圆角都收在这里，页面只引用 MaterialTheme，不各自写色值。
- *
- * 主色是航道蓝，用来做按钮、选中和强调。辅色是青绿，只表示「已经连上」，
- * 和主操作分开，避免整页只有一种蓝。不用下载字体：系统无衬线加上明确的字号阶梯就够，
- * 也避免为了外观再加资源或访问网络。
+ * 轻雾 MIST：纸白底、雾绿铺垫、墨绿只给主按钮和打开的开关。
+ * 页面不写自己的色值。深色是同一套语义，底换成深海灰，连上之后主按钮改成浅薄荷。
  */
+internal object Mist {
+    val Paper = Color(0xFFF3F5F0)
+    val Card = Color(0xFFFCFDFA)
+    val MistGreen = Color(0xFFDFEBE5)
+    val Pine = Color(0xFF32675C)
+    val PineDeep = Color(0xFF274F47)
+    val Amber = Color(0xFF8C5E25)
+    val AmberSoft = Color(0xFFF3E6D0)
+    val Ink = Color(0xFF1F2E2A)
+    val Mute = Color(0xFF5C6B66)
+    val Hairline = Color(0xFFE2E7E1)
+    val Track = Color(0xFFE7EBE6)
+    val Sea = Color(0xFF0D1614)
+    val SeaCard = Color(0xFF15201D)
+    val SeaRaised = Color(0xFF1C2A26)
+    val Mint = Color(0xFFA8DCC9)
+    val MintInk = Color(0xFF12352C)
+    val SeaMute = Color(0xFF9AADA6)
+    val SeaHairline = Color(0xFF2A3A35)
+    val SeaMist = Color(0xFF243832)
+}
+
 private val Light = lightColorScheme(
-    primary = Color(0xFF1D4ED8),
+    primary = Mist.Pine,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFDEE7FF),
-    onPrimaryContainer = Color(0xFF0B1F66),
-    inversePrimary = Color(0xFFB6C6FF),
-    secondary = Color(0xFF0F766E),
+    primaryContainer = Mist.MistGreen,
+    onPrimaryContainer = Mist.PineDeep,
+    inversePrimary = Mist.Mint,
+    secondary = Mist.Pine,
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFD3F4EE),
-    onSecondaryContainer = Color(0xFF04332F),
-    tertiary = Color(0xFF9A6700),
+    secondaryContainer = Mist.MistGreen,
+    onSecondaryContainer = Mist.PineDeep,
+    tertiary = Mist.Amber,
     onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFFFE7B8),
-    onTertiaryContainer = Color(0xFF3D2800),
-    background = Color(0xFFF2F4F8),
-    onBackground = Color(0xFF1B1E24),
-    surface = Color(0xFFF2F4F8),
-    onSurface = Color(0xFF1B1E24),
-    surfaceVariant = Color(0xFFE4E8F0),
-    onSurfaceVariant = Color(0xFF5A6270),
-    surfaceTint = Color(0xFF1D4ED8),
-    surfaceContainerLowest = Color.White,
-    surfaceContainerLow = Color(0xFFF7F8FB),
-    surfaceContainer = Color(0xFFEEF1F6),
-    surfaceContainerHigh = Color(0xFFE6EAF1),
-    surfaceContainerHighest = Color(0xFFDEE3EC),
-    outline = Color(0xFFC5CDD8),
-    outlineVariant = Color(0xFFE1E6EE),
+    tertiaryContainer = Mist.AmberSoft,
+    onTertiaryContainer = Color(0xFF4A300C),
+    background = Mist.Paper,
+    onBackground = Mist.Ink,
+    surface = Mist.Paper,
+    onSurface = Mist.Ink,
+    surfaceVariant = Mist.Track,
+    onSurfaceVariant = Mist.Mute,
+    surfaceTint = Color.Transparent,
+    surfaceContainerLowest = Mist.Card,
+    surfaceContainerLow = Color(0xFFF7F8F4),
+    surfaceContainer = Mist.MistGreen,
+    surfaceContainerHigh = Color(0xFFD5E4DC),
+    surfaceContainerHighest = Color(0xFFC9D9D1),
+    outline = Color(0xFFC5D0C9),
+    outlineVariant = Mist.Hairline,
     error = Color(0xFFBA1A1A),
     onError = Color.White,
     errorContainer = Color(0xFFFFDAD6),
     onErrorContainer = Color(0xFF410002),
-    inverseSurface = Color(0xFF2E323A),
-    inverseOnSurface = Color(0xFFF2F4F8),
+    inverseSurface = Mist.SeaCard,
+    inverseOnSurface = Color(0xFFE7EEEA),
 )
 
 private val Dark = darkColorScheme(
-    primary = Color(0xFFB6C6FF),
-    onPrimary = Color(0xFF08225F),
-    primaryContainer = Color(0xFF1E3A8A),
-    onPrimaryContainer = Color(0xFFDEE7FF),
-    inversePrimary = Color(0xFF1D4ED8),
-    secondary = Color(0xFF7EE0D2),
-    onSecondary = Color(0xFF05332F),
-    secondaryContainer = Color(0xFF0F4F48),
-    onSecondaryContainer = Color(0xFFD3F4EE),
-    tertiary = Color(0xFFF5C16C),
+    primary = Mist.Mint,
+    onPrimary = Mist.MintInk,
+    primaryContainer = Mist.SeaMist,
+    onPrimaryContainer = Mist.Mint,
+    inversePrimary = Mist.Pine,
+    secondary = Mist.Mint,
+    onSecondary = Mist.MintInk,
+    secondaryContainer = Mist.SeaMist,
+    onSecondaryContainer = Mist.Mint,
+    tertiary = Color(0xFFE0B06A),
     onTertiary = Color(0xFF3D2800),
-    tertiaryContainer = Color(0xFF6A4A00),
+    tertiaryContainer = Color(0xFF5A3E14),
     onTertiaryContainer = Color(0xFFFFE7B8),
-    background = Color(0xFF0E1217),
-    onBackground = Color(0xFFE6E8ED),
-    surface = Color(0xFF0E1217),
-    onSurface = Color(0xFFE6E8ED),
-    surfaceVariant = Color(0xFF2A3140),
-    onSurfaceVariant = Color(0xFFC2C8D4),
-    surfaceTint = Color(0xFFB6C6FF),
-    surfaceContainerLowest = Color(0xFF090C10),
-    surfaceContainerLow = Color(0xFF161B22),
-    surfaceContainer = Color(0xFF1C232D),
-    surfaceContainerHigh = Color(0xFF262E3A),
-    surfaceContainerHighest = Color(0xFF313A48),
-    outline = Color(0xFF8B93A3),
-    outlineVariant = Color(0xFF3A4352),
+    background = Mist.Sea,
+    onBackground = Color(0xFFE7EEEA),
+    surface = Mist.Sea,
+    onSurface = Color(0xFFE7EEEA),
+    surfaceVariant = Mist.SeaRaised,
+    onSurfaceVariant = Mist.SeaMute,
+    surfaceTint = Color.Transparent,
+    surfaceContainerLowest = Mist.SeaCard,
+    surfaceContainerLow = Color(0xFF121C1A),
+    surfaceContainer = Mist.SeaMist,
+    surfaceContainerHigh = Color(0xFF2C403A),
+    surfaceContainerHighest = Color(0xFF354A44),
+    outline = Color(0xFF6E827B),
+    outlineVariant = Mist.SeaHairline,
     error = Color(0xFFFFB4AB),
     onError = Color(0xFF690005),
     errorContainer = Color(0xFF93000A),
     onErrorContainer = Color(0xFFFFDAD6),
-    inverseSurface = Color(0xFFE6E8ED),
-    inverseOnSurface = Color(0xFF2E323A),
+    inverseSurface = Color(0xFFE7EEEA),
+    inverseOnSurface = Mist.Ink,
 )
 
 private val HangxianType = Typography(
@@ -114,10 +133,10 @@ private val HangxianType = Typography(
 )
 
 private val HangxianShapes = Shapes(
-    extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
-    small = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
-    medium = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
-    large = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+    extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+    small = androidx.compose.foundation.shape.RoundedCornerShape(14.dp),
+    medium = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
+    large = androidx.compose.foundation.shape.RoundedCornerShape(22.dp),
     extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
 )
 
@@ -132,7 +151,7 @@ fun HangxianTheme(theme: String = "system", content: @Composable () -> Unit) {
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
-            // 系统栏跟着页面底色，深色时不会在顶上留一条白边。
+            // 系统栏跟着纸白或深海灰，避免顶上留一条对不上的边。
             val window = (view.context as? Activity)?.window ?: return@SideEffect
             window.statusBarColor = scheme.background.toArgb()
             window.navigationBarColor = scheme.surfaceContainerLow.toArgb()

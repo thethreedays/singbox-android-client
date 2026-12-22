@@ -9,8 +9,7 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 
 /**
- * 底部五个入口原先有两个用了同一个信息图标，看不出订阅和流量。
- * 图形画在本地，是为了不把整包 material-icons-extended 引进来。
+ * 底部五个入口和页面里的小图标都画在本地，不引入整包 material-icons-extended。
  * 线条用纯黑，显示时由 Icon 的 tint 上色。
  */
 object HangxianIcons {
@@ -22,6 +21,11 @@ object HangxianIcons {
     val Back: ImageVector by lazy { icon { back() } }
     val Chevron: ImageVector by lazy { icon { chevron() } }
     val Search: ImageVector by lazy { icon { search() } }
+    val Power: ImageVector by lazy { icon { power() } }
+    val Shield: ImageVector by lazy { icon { shield() } }
+    val Lock: ImageVector by lazy { icon { lock() } }
+    val Info: ImageVector by lazy { icon { info() } }
+    val Link: ImageVector by lazy { icon { link() } }
 }
 
 private fun icon(block: ImageVector.Builder.() -> Unit): ImageVector =
@@ -79,7 +83,6 @@ private fun ImageVector.Builder.subscriptions() {
 }
 
 private fun ImageVector.Builder.nodes() {
-    // 小尺寸下三点连线会看成一个 Y。改成三行列表，和「节点」列表页一致。
     line {
         moveTo(10.2f, 6.4f)
         lineTo(19.4f, 6.4f)
@@ -165,5 +168,71 @@ private fun ImageVector.Builder.search() {
         arcTo(4.2f, 4.2f, 0f, true, true, 15.2f, 11f)
         moveTo(14.2f, 14.2f)
         lineTo(19f, 19f)
+    }
+}
+
+private fun ImageVector.Builder.power() {
+    line {
+        moveTo(12f, 4.2f)
+        verticalLineTo(11.2f)
+        moveTo(7.4f, 7.2f)
+        arcTo(6.4f, 6.4f, 0f, true, false, 16.6f, 7.2f)
+    }
+}
+
+private fun ImageVector.Builder.shield() {
+    line {
+        moveTo(12f, 3.6f)
+        lineTo(19f, 6.4f)
+        verticalLineTo(11.6f)
+        arcTo(7.2f, 8.4f, 0f, false, true, 12f, 20.4f)
+        arcTo(7.2f, 8.4f, 0f, false, true, 5f, 11.6f)
+        verticalLineTo(6.4f)
+        close()
+        moveTo(9.2f, 12.1f)
+        lineTo(11.2f, 14.1f)
+        lineTo(15.1f, 9.8f)
+    }
+}
+
+private fun ImageVector.Builder.lock() {
+    line {
+        moveTo(8f, 11f)
+        horizontalLineTo(16f)
+        verticalLineTo(19.2f)
+        horizontalLineTo(8f)
+        close()
+        moveTo(9.4f, 11f)
+        verticalLineTo(8.2f)
+        arcTo(2.6f, 2.6f, 0f, false, true, 14.6f, 8.2f)
+        verticalLineTo(11f)
+    }
+}
+
+private fun ImageVector.Builder.info() {
+    line {
+        moveTo(12f, 12f)
+        moveTo(16.4f, 12f)
+        arcTo(4.4f, 4.4f, 0f, true, true, 7.6f, 12f)
+        arcTo(4.4f, 4.4f, 0f, true, true, 16.4f, 12f)
+        moveTo(12f, 10.6f)
+        verticalLineTo(15.4f)
+        moveTo(12f, 8.4f)
+        verticalLineTo(8.6f)
+    }
+}
+
+private fun ImageVector.Builder.link() {
+    line {
+        moveTo(9.4f, 14.6f)
+        lineTo(14.6f, 9.4f)
+        moveTo(8.2f, 12.2f)
+        lineTo(6.6f, 13.8f)
+        arcTo(3.1f, 3.1f, 0f, false, false, 11f, 18.2f)
+        lineTo(12.6f, 16.6f)
+        moveTo(15.8f, 11.8f)
+        lineTo(17.4f, 10.2f)
+        arcTo(3.1f, 3.1f, 0f, false, false, 13f, 5.8f)
+        lineTo(11.4f, 7.4f)
     }
 }

@@ -11,7 +11,9 @@ import android.view.inputmethod.InputConnection
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -25,6 +27,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalContext
@@ -71,19 +74,25 @@ internal fun SecurityPage(
         BackButton(onBack)
         Text(tx("安全", "Security"), style = MaterialTheme.typography.headlineSmall)
         GroupCard(contentPadding = PaddingValues(16.dp)) {
-            Text(if (state.alwaysOn) tx("始终开启的 VPN：已指向航道", "Always-on VPN: this app") else tx("始终开启的 VPN：还没指向航道", "Always-on VPN: not this app"))
-            Text(
-                if (state.blockWithoutVpn) tx("未连接时阻断：已打开", "Block without VPN: on") else tx("未连接时阻断：没打开", "Block without VPN: off"),
-                modifier = Modifier.padding(top = 6.dp),
+            StatusLine(
+                tx("始终开启的 VPN", "Always-on VPN"),
+                if (state.alwaysOn) tx("已指向航道", "This app") else tx("还没指向航道", "Not this app"),
+                warn = !state.alwaysOn,
+            )
+            StatusLine(
+                tx("未连接时阻断", "Block without VPN"),
+                if (state.blockWithoutVpn) tx("已打开", "On") else tx("没打开", "Off"),
+                warn = !state.blockWithoutVpn,
             )
             SupportText(
                 tx("这两项在系统设置里。打开之后，航道没连上时系统不会放行其他连接。", "Both live in system settings. When they are on, nothing bypasses this app while it is disconnected."),
                 modifier = Modifier.padding(top = 8.dp),
             )
+            PrimaryButton(tx("打开 VPN 设置", "Open VPN settings"), modifier = Modifier.padding(top = 12.dp)) {
+                context.startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
+            }
         }
-        PrimaryButton(tx("打开 VPN 设置", "Open VPN settings")) {
-            context.startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
-        }
+        SectionLabel(tx("连接加固", "Hardening"))
         ToggleCard(
             listOf(
                 ToggleSpec(tx("分流 DNS", "Split DNS"), tx("需要已经下载的中国大陆域名规则集。国内域名问国内 DoH，其余问境外 DoH，两边看不到对方的查询。", "Needs the downloaded CN domain rule set. CN names go to a domestic DoH, everything else to a foreign DoH."), state.splitDns, onSplitDns),
@@ -121,7 +130,7 @@ internal fun SecurityPage(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
             )
         }
-        PrimaryButton(tx("保存胁迫密码", "Save duress PIN")) {
+        TonalButton(tx("保存胁迫密码", "Save duress PIN")) {
             onDuress(pin)
             pin = ""
         }
@@ -131,6 +140,22 @@ internal fun SecurityPage(
             SupportText(tx("这会删除订阅、节点密钥、面板令牌和流量记录，并且断开隧道。", "This deletes subscriptions, node secrets, the panel token and traffic history, and disconnects."))
             DangerButton(tx("确认清除", "Confirm wipe"), onClick = onWipe)
         }
+    }
+}
+
+@Composable
+private fun StatusLine(label: String, value: String, warn: Boolean) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, style = MaterialTheme.typography.titleSmall)
+        Text(
+            value,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (warn) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+        )
     }
 }
 

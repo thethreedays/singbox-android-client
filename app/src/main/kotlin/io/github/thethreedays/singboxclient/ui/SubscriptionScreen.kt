@@ -65,30 +65,36 @@ internal fun SubscriptionPage(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("订阅", style = MaterialTheme.typography.headlineSmall)
+        Text(tx("订阅", "Subscriptions"), style = MaterialTheme.typography.headlineSmall)
         InputField(
             value = url,
             onValueChange = onUrlChange,
-            label = "HTTPS 订阅链接",
+            label = tx("HTTPS 订阅链接", "HTTPS subscription URL"),
             singleLine = true,
+            leadingIcon = HangxianIcons.Link,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TonalButton(
-                text = "导入链接",
+                text = tx("导入链接", "Import URL"),
                 onClick = onImport,
                 enabled = !busy && url.isNotBlank(),
                 modifier = Modifier.weight(1f),
             )
             PrimaryButton(
-                text = "从剪贴板导入",
+                text = tx("从剪贴板导入", "Paste"),
                 onClick = onPaste,
                 enabled = !busy,
                 modifier = Modifier.weight(1f),
             )
         }
         if (subscriptions.isEmpty()) {
-            SupportText("还没有订阅。链接和剪贴板内容都会加密后存在本机。")
+            SupportText(tx("还没有订阅。链接和剪贴板内容都会加密后存在本机。", "No subscriptions yet. Links and clipboard text are stored encrypted on this device."))
         } else {
+            Text(
+                tx("已添加 ${subscriptions.size} 个", "${subscriptions.size} added"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             LazyColumn(
                 contentPadding = PaddingValues(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -100,9 +106,9 @@ internal fun SubscriptionPage(
                             Text(item.detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Row {
                                 if (item.remote) {
-                                    TextButton(onClick = { onRefresh(item.id) }) { Text("刷新") }
+                                    TextButton(onClick = { onRefresh(item.id) }) { Text(tx("刷新", "Refresh")) }
                                 }
-                                TextButton(onClick = { onDelete(item.id) }) { Text("删除") }
+                                TextButton(onClick = { onDelete(item.id) }) { Text(tx("删除", "Delete")) }
                             }
                         }
                     }

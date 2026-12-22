@@ -40,17 +40,22 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         BackButton(onBack)
-        Text("设置", style = MaterialTheme.typography.headlineSmall)
-        SupportText("核心 sing-box ${SingBoxPin.VERSION}。内存软上限 $memoryMb MiB。")
+        Text(tx("设置", "Settings"), style = MaterialTheme.typography.headlineSmall)
+        SupportText(tx("核心 sing-box ${SingBoxPin.VERSION}。内存软上限 $memoryMb MiB。", "Core sing-box ${SingBoxPin.VERSION}. Soft memory cap $memoryMb MiB."))
         Notice(
-            "这些默认是开着的，而且没有开关：全隧道、DNS 劫持、加密 DNS、IPv6 进隧道、" +
-                "订阅加密存储、禁止明文日志和禁止备份。速度不能换掉它们。",
+            tx(
+                "这些默认是开着的，而且没有开关：全隧道、DNS 劫持、加密 DNS、IPv6 进隧道、订阅加密存储、禁止明文日志和禁止备份。速度不能换掉它们。",
+                "These stay on, with no switch: full tunnel, DNS hijack, encrypted DNS, IPv6 in the tunnel, encrypted subscription storage, no plaintext logs, and no backup. Speed does not replace them.",
+            ),
         )
         ToggleCard(
             listOf(
                 ToggleSpec(
                     title = "FakeIP",
-                    detail = "默认关闭。打开后域名先答成保留地址，少一次真实解析；配错路由时应用会拿着假地址往外连。",
+                    detail = tx(
+                        "默认关闭。打开后域名先答成保留地址，少一次真实解析；配错路由时应用会拿着假地址往外连。",
+                        "Off by default. Names first resolve to a reserved address. If routing is wrong, apps will try to send that fake address out.",
+                    ),
                     checked = state.fakeIp,
                     onCheckedChange = onFakeIp,
                 ),
@@ -113,39 +118,44 @@ fun SettingsScreen(
                     onCheckedChange = { onTls(state.utlsFingerprint, state.ech, it) },
                 ),
                 ToggleSpec(
-                    title = "应用锁",
-                    detail = "打开后，进入应用以及查看订阅、日志、面板都要生物识别或设备密码。隧道和后台刷新不因此停掉。",
+                    title = tx("应用锁", "App lock"),
+                    detail = tx(
+                        "打开后，进入应用以及查看订阅、日志、面板都要生物识别或设备密码。隧道和后台刷新不因此停掉。",
+                        "Opening the app and viewing subscriptions, logs, or the panel then needs biometrics or the device PIN. The tunnel and background refresh keep running.",
+                    ),
                     checked = state.appLock,
                     onCheckedChange = onAppLock,
                 ),
             ),
         )
-        SectionLabel("订阅自动更新")
-        SupportText("默认关闭。打开后按所选间隔在有网络且电量不低时刷新。失败会留下旧节点。")
+        SectionLabel(tx("订阅自动更新", "Subscription refresh"))
+        SupportText(tx("默认关闭。打开后按所选间隔在有网络且电量不低时刷新。失败会留下旧节点。", "Off by default. When on, refresh on the chosen interval if the network is up and the battery is not low. A failure keeps the old nodes."))
         SegmentedChoices(
-            options = listOf(0 to "关闭", 6 to "6 小时", 12 to "12 小时", 24 to "24 小时").map { (hours, label) -> hours.toString() to label },
+            options = listOf(0 to tx("关闭", "Off"), 6 to tx("6 小时", "6 h"), 12 to tx("12 小时", "12 h"), 24 to tx("24 小时", "24 h")).map { (hours, label) -> hours.toString() to label },
             selected = state.subscriptionUpdateHours.toString(),
             onSelect = { onInterval(it.toInt()) },
         )
         ToggleCard(
             listOf(
                 ToggleSpec(
-                    title = "DNS 竞速",
-                    detail = "两条 DoH 同时问，谁先给出可用答案用谁。两条都加密，所以默认开启。",
+                    title = tx("DNS 竞速", "DNS race"),
+                    detail = tx("两条 DoH 同时问，谁先给出可用答案用谁。两条都加密，所以默认开启。", "Two DoH resolvers are asked together. Both are encrypted, so this is on by default."),
                     checked = state.dnsRace,
                     onCheckedChange = onDnsRace,
                 ),
             ),
         )
         PrimaryButton(
-            text = "打开系统 VPN 设置",
+            text = tx("打开系统 VPN 设置", "Open system VPN settings"),
             onClick = {
                 context.startActivity(Intent(Settings.ACTION_VPN_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             },
         )
         SupportText(
-            "请在系统里打开“始终开启的 VPN”，并打开“封锁没有 VPN 的连接”。" +
-                "应用能做的是不留旁路；真正的断网保护要系统锁定模式一起才完整。",
+            tx(
+                "请在系统里打开“始终开启的 VPN”，并打开“封锁没有 VPN 的连接”。应用能做的是不留旁路；真正的断网保护要系统锁定模式一起才完整。",
+                "Turn on Always-on VPN and Block connections without VPN in system settings. The app leaves no bypass. Full leak protection still needs the system lockdown.",
+            ),
         )
     }
 }

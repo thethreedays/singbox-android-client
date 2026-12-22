@@ -6,6 +6,7 @@ plugins {
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
+    id("app.cash.paparazzi") version "1.3.5"
 }
 
 android {
@@ -57,6 +58,17 @@ android {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
+    }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
+}
+
+// 截图测试只在 -Phangxian.screenshots=true 时跑，不挡日常的 test。
+// 布局库在 JVM 里画 Compose，不需要模拟器。
+tasks.withType<Test>().configureEach {
+    if (project.findProperty("hangxian.screenshots") != "true") {
+        exclude("**/screenshots/**")
     }
 }
 
@@ -124,4 +136,5 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(libs.leakcanary)
     implementation(libs.androidx.profileinstaller)
+    testImplementation(libs.junit)
 }
