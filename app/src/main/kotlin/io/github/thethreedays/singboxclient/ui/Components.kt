@@ -417,18 +417,19 @@ internal fun StatusPill(text: String, connected: Boolean, modifier: Modifier = M
 }
 
 @Composable
-internal fun LatencyBadge(label: String, ms: Double?, modifier: Modifier = Modifier) {
-    val slow = ms != null && ms >= 150
-    val unknown = ms == null
-    val background = when {
-        unknown -> MaterialTheme.colorScheme.surfaceVariant
-        slow -> MaterialTheme.colorScheme.tertiaryContainer
-        else -> MaterialTheme.colorScheme.primaryContainer
+internal fun LatencyBadge(label: String, ms: Double?, timedOut: Boolean = false, modifier: Modifier = Modifier) {
+    val tier = io.github.thethreedays.singboxclient.core.LatencyScale.tier(ms, timedOut)
+    val background = when (tier) {
+        io.github.thethreedays.singboxclient.core.LatencyTier.Unknown -> MaterialTheme.colorScheme.surfaceVariant
+        io.github.thethreedays.singboxclient.core.LatencyTier.Good -> MaterialTheme.colorScheme.primaryContainer
+        io.github.thethreedays.singboxclient.core.LatencyTier.Fair -> androidx.compose.ui.graphics.Color(0xFFFFE0B2)
+        io.github.thethreedays.singboxclient.core.LatencyTier.Bad -> MaterialTheme.colorScheme.errorContainer
     }
-    val foreground = when {
-        unknown -> MaterialTheme.colorScheme.onSurfaceVariant
-        slow -> MaterialTheme.colorScheme.tertiary
-        else -> MaterialTheme.colorScheme.primary
+    val foreground = when (tier) {
+        io.github.thethreedays.singboxclient.core.LatencyTier.Unknown -> MaterialTheme.colorScheme.onSurfaceVariant
+        io.github.thethreedays.singboxclient.core.LatencyTier.Good -> MaterialTheme.colorScheme.primary
+        io.github.thethreedays.singboxclient.core.LatencyTier.Fair -> androidx.compose.ui.graphics.Color(0xFF8A4B08)
+        io.github.thethreedays.singboxclient.core.LatencyTier.Bad -> MaterialTheme.colorScheme.error
     }
     Surface(modifier = modifier, shape = Pill, color = background) {
         Text(

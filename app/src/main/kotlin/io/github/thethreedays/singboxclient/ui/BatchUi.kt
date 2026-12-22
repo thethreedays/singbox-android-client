@@ -37,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -124,6 +125,8 @@ fun GroupScreen(state: SessionUiState, session: SessionController, modifier: Mod
             "自动选最快用 urltest。故障转移是按顺序的 selector，测通的第一个作为默认。负载均衡在 sing-box 1.14.9 里没有对应出站，只会保存，不会写进配置。",
             "Fastest uses urltest. Fallback is an ordered selector. Load balance is not a sing-box 1.14.9 outbound, so it is stored and not written into the config.",
         ))
+        PrimaryButton(tx("启用自动最快", "Use auto fastest")) { session.activateStrategy(PolicyGroup.URLTEST) }
+        TonalButton(tx("启用自动故障转移", "Use auto failover")) { session.activateStrategy(PolicyGroup.FALLBACK) }
         state.groups.forEach { group ->
             GroupCard(contentPadding = PaddingValues(16.dp)) {
                 Text("${group.name} · ${group.kind} · ${group.members}", style = MaterialTheme.typography.titleMedium)
@@ -230,6 +233,15 @@ fun NodeEditor(session: SessionController, existing: String?, modifier: Modifier
     ) {
         BackButton(onBack)
         Text(tx("编辑节点", "Edit node"), style = MaterialTheme.typography.headlineSmall)
+        if (existing != null) {
+            val ui by session.state.collectAsStateWithLifecycle()
+            SupportText(tx("只在你点按钮时查询出口，不会自动发出请求。", "The exit is queried only when you tap. Nothing is sent automatically."))
+            TonalButton(
+                if (ui.exitLooking) tx("查询中", "Looking up") else tx("查询出口", "Look up exit"),
+                enabled = !ui.exitLooking,
+            ) { session.lookupExit() }
+            ui.exitLookup?.let { Text(phrase(it), style = MaterialTheme.typography.bodyMedium) }
+        }
         ChoiceFlow(
             listOf(Protocols.VLESS, Protocols.TROJAN, Protocols.HYSTERIA2, Protocols.TUIC, Protocols.SHADOWSOCKS, Protocols.WIREGUARD).map { it to it },
             draft.protocol,

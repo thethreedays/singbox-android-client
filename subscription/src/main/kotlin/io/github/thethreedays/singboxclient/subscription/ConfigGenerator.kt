@@ -32,6 +32,7 @@ object ConfigGenerator {
         hosts: List<HostOverride> = emptyList(),
         rawConfig: String = "",
         useRawConfig: Boolean = false,
+        activeGroupId: String? = null,
     ): String {
         val digest = MessageDigest.getInstance("SHA-256")
         fun add(value: String) {
@@ -58,6 +59,10 @@ object ConfigGenerator {
         add(settings.multipathTcp.toString())
         add(settings.hysteriaUpMbps.toString())
         add(settings.hysteriaDownMbps.toString())
+        add(settings.globalMode.toString())
+        add(settings.shareLan.toString())
+        add(settings.shareLanPort.toString())
+        add(activeGroupId.orEmpty())
         add(probeInterval)
         ruleSets.forEach {
             add(it.tag)
@@ -99,6 +104,7 @@ object ConfigGenerator {
         hosts: List<HostOverride> = emptyList(),
         rawConfig: String = "",
         useRawConfig: Boolean = false,
+        activeGroupId: String? = null,
     ): String {
         if (useRawConfig) {
             // 关闭时根本不会进这里。打开后仍拒绝 insecure，其余字段按用户原文。
@@ -109,16 +115,23 @@ object ConfigGenerator {
         val exitTag = ChainPlan.exitId(chain, nodes)?.let { id -> nodes.firstOrNull { it.id == id }?.tag }
         val hasProxyOutbound = nodes.any { it.protocol != Protocols.WIREGUARD }
         val selected = nodes.firstOrNull { it.id == selectedNodeId }?.tag
+        val activeGroup = groups.firstOrNull { group ->
+            group.id == activeGroupId && group.kind != PolicyGroup.LOAD_BALANCE && group.nodeIds.isNotEmpty()
+        }
         val defaultTag = when {
             exitTag != null -> exitTag
+            activeGroup != null -> activeGroup.tag
             (autoSelect || selected == null) && hasProxyOutbound -> "auto"
             selected != null -> selected
             else -> nodes.first().tag
         }
         val split = splitDnsActive(settings, ruleSets)
+        // 全局模式仍保留拦截。直连和按规则集分流会把流量送出 proxy，所以这时拿掉。
         val acceptedRules = customRules.filter { CustomRoutes.ruleOk(it) }
+        val routedRules = if (settings.globalMode) acceptedRules.filter { it.outbound == "block" } else acceptedRules
+        val routedSets = if (settings.globalMode) ruleSets.filter { it.outbound == "block" } else ruleSets
         val acceptedHosts = hosts.filter { CustomRoutes.hostOk(it) }
-        val needsDirect = ruleSets.any { it.outbound == "direct" } || split || acceptedRules.any { it.outbound == "direct" }
+        val needsDirect = routedSets.any { it.outbound == "direct" } || split || routedRules.any { it.outbound == "direct" }
         val root = buildJsonObject {
             put("log", buildJsonObject {
                 // warn 而不是 debug：核心的 debug 日志会带上拨号目标，没有排障开关之前不打开。
@@ -126,11 +139,15 @@ object ConfigGenerator {
                 put("timestamp", true)
             })
             put("dns", dns(settings, split, acceptedHosts))
-            put("inbounds", buildJsonArray { add(tunInbound()) })
+            put("inbounds", buildJsonArray {
+                add(tunInbound())
+                if (settings.shareLan) add(lanInbound(settings.shareLanPort))
+            })
             put("outbounds", outbounds(nodes, groups, defaultTag, needsDirect, detours, settings, probeInterval))
             val endpointList = endpoints(nodes, detours)
             if (endpointList.isNotEmpty()) put("endpoints", endpointList)
-            put("route", route(ruleSets, settings.blockQuic, acceptedRules))
+            // 分流 DNS 仍要 geosite-cn 的定义。全局模式只是不把它写成路由规则。
+            put("route", route(routedSets, if (split) ruleSets else routedSets, settings.blockQuic, routedRules))
             if (ruleSets.any { it.localPath == null }) {
                 // 没有远程规则集时不落 cache.db。有 .srs 时才记住下载结果，避免每次启动都重新拉。
                 // 不把 DNS 和 FakeIP 写进这个文件：那是访问历史，不该留在磁盘上。
@@ -145,6 +162,15 @@ object ConfigGenerator {
             }
         }
         return root.toString()
+    }
+
+    private fun lanInbound(port: Int): JsonObject = buildJsonObject {
+        val safePort = port.takeIf { it in 1024..65535 } ?: 10808
+        put("type", "mixed")
+        put("tag", "mixed-in")
+        // 只在用户打开共享后监听所有网卡。默认配置里没有这一段。
+        put("listen", "0.0.0.0")
+        put("listen_port", safePort)
     }
 
     private fun tunInbound(): JsonObject = buildJsonObject {
@@ -511,7 +537,12 @@ object ConfigGenerator {
         }
     }
 
-    private fun route(ruleSets: List<BinaryRuleSet>, blockQuic: Boolean, customRules: List<CustomRule>): JsonObject = buildJsonObject {
+    private fun route(
+        ruleSets: List<BinaryRuleSet>,
+        definedSets: List<BinaryRuleSet>,
+        blockQuic: Boolean,
+        customRules: List<CustomRule>,
+    ): JsonObject = buildJsonObject {
         put("rules", buildJsonArray {
             add(buildJsonObject { put("action", "sniff") })
             // 端口 53 和 dns_address 都交给核心，系统解析器看不到查询。
@@ -543,9 +574,9 @@ object ConfigGenerator {
                 })
             }
         })
-        if (ruleSets.isNotEmpty()) {
+        if (definedSets.isNotEmpty()) {
             put("rule_set", buildJsonArray {
-                ruleSets.forEach { ruleSet ->
+                definedSets.forEach { ruleSet ->
                     val path = ruleSet.localPath
                     add(buildJsonObject {
                         put("format", "binary")

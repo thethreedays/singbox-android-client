@@ -113,6 +113,18 @@ data class UserSettings(
     /** 0 表示不写。Hysteria2 没填带宽时用核心自己的默认，不替用户猜一条带宽。 */
     val hysteriaUpMbps: Int = 0,
     val hysteriaDownMbps: Int = 0,
+    /**
+     * 全局模式默认关闭。打开后不再按规则直连，流量都进 proxy。
+     * DNS 劫持和拦截规则仍保留，避免查询和被拦域名漏出去。
+     */
+    val globalMode: Boolean = false,
+    /**
+     * 局域网共享默认关闭。打开后才在 0.0.0.0 上开 mixed 入站，
+     * 同一网络里的设备才能把代理指过来。默认关掉，安全基线不变。
+     */
+    val shareLan: Boolean = false,
+    /** 共享端口。只在 [shareLan] 打开时写入配置。 */
+    val shareLanPort: Int = 10808,
 )
 
 @Serializable
@@ -124,6 +136,11 @@ data class StoredSubscription(
     val lastModified: String? = null,
     val nodeIds: List<String> = emptyList(),
     val updatedAtEpochMs: Long = 0,
+    /** 来自 Subscription-Userinfo。没有这个头时保持空，界面不画进度条。 */
+    val uploadBytes: Long = 0,
+    val downloadBytes: Long = 0,
+    val totalBytes: Long = 0,
+    val expireEpochSec: Long? = null,
 )
 
 @Serializable
@@ -143,6 +160,10 @@ data class ProfileSnapshot(
     val groups: List<PolicyGroup> = emptyList(),
     /** 收藏的节点 id。只影响排序，不改变选中的出站。 */
     val favoriteIds: List<String> = emptyList(),
+    /** 置顶的节点 id。列表最上面单独一组，刷新订阅后仍然保留。 */
+    val pinnedNodeIds: List<String> = emptyList(),
+    /** 当前启用的策略组。空表示按节点或自动选择。 */
+    val activeGroupId: String? = null,
     /** 用户规则。默认空，所以仍然是全隧道。 */
     val customRules: List<CustomRule> = emptyList(),
     val hosts: List<HostOverride> = emptyList(),

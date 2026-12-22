@@ -231,6 +231,13 @@ private fun ConnectionRow(connection: LiveConnection, onClose: () -> Unit) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("${connection.network} · ${connection.outbound}", style = MaterialTheme.typography.titleSmall)
                     Text(connection.destination, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (connection.rule.isNotBlank()) {
+                        Text(
+                            tx("规则 ${connection.rule}", "Rule ${connection.rule}"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
                 TextButton(onClick = onClose) { Text(tx("关闭", "Close")) }
             }

@@ -172,6 +172,7 @@ fun AdvancedSettingsScreen(
     onSplitDns: (Boolean) -> Unit,
     onTls: (String, Boolean, Boolean) -> Unit,
     onWebBlock: (Boolean) -> Unit,
+    onShareLan: (Boolean) -> Unit,
     onOpenRules: () -> Unit,
     onOpenSecurity: () -> Unit,
     onOpenChain: () -> Unit,
@@ -217,8 +218,24 @@ fun AdvancedSettingsScreen(
                     checked = state.splitDns,
                     onCheckedChange = onSplitDns,
                 ),
+                ToggleSpec(
+                    title = tx("局域网共享", "Share on LAN"),
+                    detail = tx(
+                        "默认关闭。打开后本机在局域网提供代理，端口 ${state.shareLanPort}。同一网络的设备才能连进来。",
+                        "Off by default. When on, this device offers a proxy on the LAN at port ${state.shareLanPort}.",
+                    ),
+                    checked = state.shareLan,
+                    onCheckedChange = onShareLan,
+                ),
             ),
         )
+        if (state.shareLan) {
+            val lan = io.github.thethreedays.singboxclient.session.LanAddress.ipv4()
+            SupportText(
+                if (lan == null) tx("还没有读到局域网 IPv4。", "No LAN IPv4 address yet.")
+                else tx("局域网地址 $lan:${state.shareLanPort}", "LAN address $lan:${state.shareLanPort}"),
+            )
+        }
         SectionLabel(tx("TLS", "TLS"))
         SupportText(
             tx(

@@ -43,6 +43,8 @@ data class LiveConnection(
     val destination: String,
     val upTotal: Long = 0,
     val downTotal: Long = 0,
+    /** 核心给出的命中规则。没有规则时为空，界面不编造一条。 */
+    val rule: String = "",
 )
 
 data class UrlTestResult(

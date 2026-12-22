@@ -4,6 +4,8 @@ import io.github.thethreedays.singboxclient.core.CoreLimits
 import io.github.thethreedays.singboxclient.subscription.ConditionalRequest
 import io.github.thethreedays.singboxclient.subscription.SubscriptionParseException
 import io.github.thethreedays.singboxclient.subscription.SubscriptionUrl
+import io.github.thethreedays.singboxclient.subscription.SubscriptionUsage
+import io.github.thethreedays.singboxclient.subscription.SubscriptionUserinfo
 import io.github.thethreedays.singboxclient.subscription.readLimited
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -17,6 +19,7 @@ sealed interface FetchResult {
         val body: String,
         val etag: String?,
         val lastModified: String?,
+        val usage: SubscriptionUsage? = null,
     ) : FetchResult
 }
 
@@ -61,6 +64,7 @@ class HttpsSubscriptionClient {
                         body = body,
                         etag = connection.getHeaderField("ETag"),
                         lastModified = connection.getHeaderField("Last-Modified"),
+                        usage = SubscriptionUserinfo.parse(connection.getHeaderField("Subscription-Userinfo")),
                     )
                 } finally {
                     connection.disconnect()

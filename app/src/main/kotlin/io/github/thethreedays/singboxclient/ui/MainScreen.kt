@@ -101,6 +101,7 @@ fun MainScreen(session: SessionController) {
                 onSplitDns = session::setSplitDns,
                 onTls = session::setTls,
                 onWebBlock = session::setWebContentBlocking,
+                onShareLan = session::setShareLan,
                 onOpenRules = { settingsPage = "rules" },
                 onOpenSecurity = { settingsPage = "security" },
                 onOpenChain = { settingsPage = "chain" },
@@ -132,11 +133,22 @@ fun MainScreen(session: SessionController) {
                 onBack = { settingsPage = null },
                 modifier = modifier,
             )
-            tab == Tab.Home -> HomeScreen(state, session::connect, session::disconnect, session::select, modifier)
+            tab == Tab.Home -> HomeScreen(state, session::connect, session::disconnect, session::select, session::setGlobalMode, modifier)
             tab == Tab.Subscriptions -> SecretGate(state.appLock) {
                 SubscriptionScreen(state, session, modifier)
             }
-            tab == Tab.Nodes -> NodeScreen(state, session::select, session::testLatency, onEdit = { editingNode = it }, onFavorite = session::toggleFavorite, modifier = modifier)
+            tab == Tab.Nodes -> NodeScreen(
+                state,
+                session::select,
+                session::testLatency,
+                onEdit = { editingNode = it },
+                onFavorite = session::toggleFavorite,
+                onPin = session::togglePin,
+                onDedupe = session::dedupeNodes,
+                onPaste = session::importClipboard,
+                onStrategy = session::activateStrategy,
+                modifier = modifier,
+            )
             tab == Tab.Traffic -> TrafficScreen(session, state, modifier)
             tab == Tab.More -> MoreScreen(
                 state,

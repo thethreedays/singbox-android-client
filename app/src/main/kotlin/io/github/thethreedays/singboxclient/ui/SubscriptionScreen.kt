@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -43,7 +44,7 @@ fun SubscriptionScreen(
             val clipboard = context.getSystemService(ClipboardManager::class.java)
             val text = clipboard.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
             if (text.isBlank()) return@SubscriptionPage
-            session.importText(text)
+            session.importClipboard(text)
             ClipboardHygiene.clear(clipboard)
         },
         onRefresh = session::refresh,
@@ -104,6 +105,27 @@ internal fun SubscriptionPage(
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(item.name, style = MaterialTheme.typography.titleMedium)
                             Text(phrase(item.detail), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (item.totalBytes > 0) {
+                                val progress = (item.usedBytes.toFloat() / item.totalBytes.toFloat()).coerceIn(0f, 1f)
+                                androidx.compose.material3.LinearProgressIndicator(
+                                    progress = { progress },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Text(
+                                    tx("已用 ${formatBytes(item.usedBytes)} / ${formatBytes(item.totalBytes)}", "Used ${formatBytes(item.usedBytes)} / ${formatBytes(item.totalBytes)}"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            item.expireEpochSec?.let { expire ->
+                                val days = io.github.thethreedays.singboxclient.subscription.SubscriptionUserinfo.remainingDays(expire, System.currentTimeMillis() / 1000)
+                                val date = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(expire * 1000))
+                                Text(
+                                    tx("到期 $date · 剩余 ${days ?: 0} 天", "Expires $date · ${days ?: 0} days left"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                             Row {
                                 if (item.remote) {
                                     TextButton(onClick = { onRefresh(item.id) }) { Text(tx("刷新", "Refresh")) }

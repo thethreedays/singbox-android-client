@@ -10,6 +10,9 @@ data class CatalogItem(
     val endpoint: String,
     val latencyMs: Double?,
     val favorite: Boolean,
+    val pinned: Boolean = false,
+    val timedOut: Boolean = false,
+    val subscription: String = "",
 )
 
 object NodeCatalog {
@@ -27,20 +30,53 @@ object NodeCatalog {
 
     fun flag(region: String): String = FLAGS[region] ?: ""
 
-    fun arrange(items: List<CatalogItem>, query: String, sort: String): List<CatalogItem> {
+    fun arrange(
+        items: List<CatalogItem>,
+        query: String,
+        sort: String,
+        hideTimedOut: Boolean = false,
+    ): List<CatalogItem> {
         val needle = query.trim().lowercase()
-        val matched = if (needle.isEmpty()) items else items.filter {
-            it.name.lowercase().contains(needle) || it.endpoint.lowercase().contains(needle) || region(it.name, it.endpoint).lowercase().contains(needle)
+        val matched = items.filter { item ->
+            if (hideTimedOut && item.timedOut) return@filter false
+            needle.isEmpty() ||
+                item.name.lowercase().contains(needle) ||
+                item.endpoint.lowercase().contains(needle) ||
+                region(item.name, item.endpoint).lowercase().contains(needle)
         }
-        return matched.sortedWith(compareBy<CatalogItem> { if (sort == SORT_FAVORITE) !it.favorite else false }
-            .thenBy {
-                when (sort) {
-                    SORT_LATENCY -> it.latencyMs ?: Double.MAX_VALUE
-                    SORT_FAVORITE -> it.name.lowercase()
-                    else -> it.name.lowercase()
+        // 置顶永远在最前。延迟排序时超时排在未测试后面，避免失败节点插进可用列表中间。
+        return matched.sortedWith(
+            compareBy<CatalogItem> { !it.pinned }
+                .thenBy { if (sort == SORT_FAVORITE) !it.favorite else false }
+                .thenBy {
+                    when (sort) {
+                        SORT_LATENCY -> when {
+                            it.timedOut -> Double.MAX_VALUE
+                            it.latencyMs == null -> Double.MAX_VALUE - 1
+                            else -> it.latencyMs
+                        }
+                        else -> 0.0
+                    }
                 }
-            }
-            .thenBy { it.name.lowercase() })
+                .thenBy { it.name.lowercase() },
+        )
+    }
+
+    const val GROUP_REGION = "region"
+    const val GROUP_SUBSCRIPTION = "subscription"
+
+    /** 置顶单独一组，其余按地区或订阅来源。空订阅归到「手动」。 */
+    fun sections(items: List<CatalogItem>, groupBy: String): List<Pair<String, List<CatalogItem>>> {
+        val pinned = items.filter { it.pinned }
+        val rest = items.filter { !it.pinned }
+        val grouped = rest.groupBy { item ->
+            if (groupBy == GROUP_SUBSCRIPTION) item.subscription.ifBlank { "手动" }
+            else region(item.name, item.endpoint)
+        }
+        val sections = ArrayList<Pair<String, List<CatalogItem>>>()
+        if (pinned.isNotEmpty()) sections += "置顶" to pinned
+        grouped.toSortedMap().forEach { (title, members) -> sections += title to members }
+        return sections
     }
 
     private val REGIONS = listOf(

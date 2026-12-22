@@ -35,6 +35,17 @@ object LeakCheck {
         return null
     }
 
+    /** Cloudflare trace 的 loc 是国家代码。只在用户点了查询之后才解析，不拿来做自动归属。 */
+    fun parseTraceLoc(body: String): String? {
+        for (line in body.lineSequence()) {
+            if (line.startsWith("loc=")) {
+                val loc = line.substringAfter("loc=").trim()
+                if (loc.length in 2..8 && loc.all { it.isLetter() }) return loc.uppercase()
+            }
+        }
+        return null
+    }
+
     /** VPN 起来之后，系统交给我们的 DNS 应该只是隧道里的劫持地址。别的地址说明查询可能没进隧道。 */
     fun dnsFinding(servers: List<String>): Finding {
         if (servers.isEmpty()) {

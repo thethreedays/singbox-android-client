@@ -63,12 +63,12 @@ class HangxianScreenshots {
                 {},
                 {},
                 {},
-                it,
+                modifier = it,
             )
         }
     }
 
-    @Test fun homeDark() = shot("02-home-dark", dark = true) { TabFrame(0) { HomeScreen(darkHome, {}, {}, {}, it) } }
+    @Test fun homeDark() = shot("02-home-dark", dark = true) { TabFrame(0) { HomeScreen(darkHome, {}, {}, {}, modifier = it) } }
 
     @Test fun nodes() = shot("03-nodes") {
         TabFrame(2) {

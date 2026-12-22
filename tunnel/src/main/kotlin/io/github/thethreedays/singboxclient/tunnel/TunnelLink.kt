@@ -224,14 +224,8 @@ class TunnelControlService : Service() {
             }
         }
 
-    private fun rowOf(connection: LiveConnection): String = listOf(
-        connection.id,
-        connection.outbound,
-        connection.network,
-        connection.upTotal.toString(),
-        connection.downTotal.toString(),
-        connection.destination,
-    ).joinToString("\u001f")
+    private fun rowOf(connection: LiveConnection): String =
+        io.github.thethreedays.singboxclient.core.ConnectionRows.encode(connection)
 }
 
 /**
@@ -387,18 +381,8 @@ object TunnelLink {
         }
     }
 
-    private fun parseRow(row: String): LiveConnection? {
-        val parts = row.split('\u001f')
-        if (parts.size < 6) return null
-        return LiveConnection(
-            id = parts[0],
-            outbound = parts[1],
-            network = parts[2],
-            upTotal = parts[3].toLongOrNull() ?: 0,
-            downTotal = parts[4].toLongOrNull() ?: 0,
-            destination = parts[5],
-        )
-    }
+    private fun parseRow(row: String): LiveConnection? =
+        io.github.thethreedays.singboxclient.core.ConnectionRows.decode(row)
 }
 
 /**

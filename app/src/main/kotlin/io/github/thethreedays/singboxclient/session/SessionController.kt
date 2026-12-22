@@ -24,6 +24,8 @@ import io.github.thethreedays.singboxclient.subscription.BinaryRuleSet
 import io.github.thethreedays.singboxclient.subscription.ConfigCache
 import io.github.thethreedays.singboxclient.subscription.ConfigGenerator
 import io.github.thethreedays.singboxclient.subscription.ManualNode
+import io.github.thethreedays.singboxclient.subscription.NodeDedup
+import io.github.thethreedays.singboxclient.subscription.StrategyTemplates
 import io.github.thethreedays.singboxclient.subscription.NodeDraft
 import io.github.thethreedays.singboxclient.subscription.PolicyGroup
 import io.github.thethreedays.singboxclient.subscription.ProfileBook
@@ -179,11 +181,11 @@ class SessionController(
                     is FetchResult.Updated -> applyBody(
                         subscription = StoredSubscription(
                             id = id,
-                            name = SubscriptionUrl.displayHost(trimmed) ?: "订阅",
+                            name = existing?.name ?: SubscriptionUrl.displayHost(trimmed) ?: "订阅",
                             url = trimmed,
                             etag = result.etag,
                             lastModified = result.lastModified,
-                        ),
+                        ).withUsage(result),
                         body = result.body,
                     )
                 }
@@ -195,6 +197,12 @@ class SessionController(
                 states.update { it.copy(busy = false) }
             }
         }
+    }
+
+    fun importClipboard(text: String) {
+        // 只处理用户刚贴进来的内容。单行 https 当订阅去拉，其余按分享链接解析。
+        val url = ClipboardImport.subscriptionUrl(text)
+        if (url != null) importUrl(url) else importText(text)
     }
 
     fun importText(text: String) {
@@ -234,6 +242,8 @@ class SessionController(
                     ewmaMs = current.ewmaMs.filterKeys { it in stillUsed },
                     selectedNodeId = current.selectedNodeId?.takeIf { it in stillUsed },
                     recommendedNodeId = current.recommendedNodeId?.takeIf { it in stillUsed },
+                    favoriteIds = current.favoriteIds.filter { it in stillUsed },
+                    pinnedNodeIds = current.pinnedNodeIds.filter { it in stillUsed },
                     chain = current.chain.filter { it in stillUsed },
                     groups = current.groups.map { group ->
                         group.copy(nodeIds = group.nodeIds.filter { it in stillUsed }, activeNodeId = group.activeNodeId?.takeIf { it in stillUsed })
@@ -246,9 +256,9 @@ class SessionController(
     fun select(id: String) {
         scope.launch {
             if (id == AUTO_NODE_ID) {
-                mutate { it.copy(autoSelect = true) }
+                mutate { it.copy(autoSelect = true, activeGroupId = null) }
             } else {
-                mutate { it.copy(autoSelect = false, selectedNodeId = id) }
+                mutate { it.copy(autoSelect = false, selectedNodeId = id, activeGroupId = null) }
             }
             if (TunnelRuntime.state.value.status == EngineStatus.Started) {
                 switchLiveOutbound()
@@ -1018,6 +1028,82 @@ class SessionController(
         }
     }
 
+    fun togglePin(id: String) {
+        scope.launch {
+            mutate { current ->
+                val next = if (id in current.pinnedNodeIds) current.pinnedNodeIds - id else current.pinnedNodeIds + id
+                current.copy(pinnedNodeIds = next)
+            }
+        }
+    }
+
+    fun dedupeNodes() {
+        scope.launch {
+            var removed = 0
+            mutate { current ->
+                val (next, count) = NodeDedup.apply(current)
+                removed = count
+                next
+            }
+            message(if (removed == 0) "没有重复节点" else "已去掉 $removed 个重复节点")
+        }
+    }
+
+    fun setGlobalMode(enabled: Boolean) {
+        scope.launch {
+            mutate { it.copy(settings = it.settings.copy(globalMode = enabled)) }
+            applyConfigIfConnected()
+        }
+    }
+
+    fun setShareLan(enabled: Boolean) {
+        scope.launch {
+            mutate { it.copy(settings = it.settings.copy(shareLan = enabled)) }
+            applyConfigIfConnected()
+        }
+    }
+
+    fun activateStrategy(kind: String) {
+        val ids = snapshot.nodes.map { it.id }
+        if (ids.isEmpty()) {
+            message("还没有节点")
+            return
+        }
+        val group = if (kind == PolicyGroup.FALLBACK) StrategyTemplates.fallback(ids) else StrategyTemplates.urltest(ids)
+        scope.launch {
+            mutate { current ->
+                current.copy(
+                    groups = current.groups.filter { it.id != group.id } + group,
+                    autoSelect = false,
+                    activeGroupId = group.id,
+                )
+            }
+            if (TunnelRuntime.state.value.status == EngineStatus.Started) switchLiveOutbound()
+        }
+    }
+
+    fun lookupExit() {
+        // 按钮才会走到这里。未连接时直接拒绝，避免把本机地址发出去。
+        if (!ExitLookup.allowed(TunnelRuntime.state.value.status)) {
+            message("连接后才能查询出口")
+            return
+        }
+        if (states.value.exitLooking) return
+        scope.launch {
+            states.update { it.copy(exitLooking = true, exitLookup = null) }
+            try {
+                val text = withContext(Dispatchers.IO) { ExitLookup.fetch(book.leakExitUrl) }
+                states.update { it.copy(exitLookup = text ?: "没有读到") }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                states.update { it.copy(exitLookup = "没有读到") }
+            } finally {
+                states.update { it.copy(exitLooking = false) }
+            }
+        }
+    }
+
     fun addCustomRule(match: String, outbound: String) {
         val rule = io.github.thethreedays.singboxclient.subscription.CustomRule(match.trim(), outbound)
         if (!io.github.thethreedays.singboxclient.subscription.CustomRoutes.ruleOk(rule)) {
@@ -1149,7 +1235,7 @@ class SessionController(
                     when (val result = withContext(Dispatchers.IO) { http.fetch(url, item.etag, item.lastModified) }) {
                         FetchResult.NotModified -> logs.post(LogLevel.INFO, "订阅", "没有变化")
                         is FetchResult.Updated -> applyBody(
-                            subscription = item.copy(etag = result.etag, lastModified = result.lastModified),
+                            subscription = item.copy(etag = result.etag, lastModified = result.lastModified).withUsage(result),
                             body = result.body,
                             announce = false,
                         )
@@ -1306,6 +1392,25 @@ class SessionController(
         }
     }
 
+    private suspend fun applyConfigIfConnected() {
+        if (TunnelRuntime.state.value.status != EngineStatus.Started) return
+        try {
+            val config = withContext(Dispatchers.Default) { buildConfig() }
+            withContext(Dispatchers.IO) {
+                store.write(BlobNames.ACTIVE_CONFIG, config.toByteArray(Charsets.UTF_8))
+            }
+            // 入站和路由变了，selector 切换不够，按新配置重连。
+            ContextCompat.startForegroundService(
+                appContext,
+                Intent(appContext, TunnelVpnService::class.java).setAction(TunnelVpnService.ACTION_RECOVER),
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            message(connectFailure(error))
+        }
+    }
+
     private suspend fun switchLiveOutbound() {
         try {
             val config = withContext(Dispatchers.Default) { buildConfig() }
@@ -1369,6 +1474,7 @@ class SessionController(
             hosts = snapshot.hosts,
             rawConfig = snapshot.rawConfig,
             useRawConfig = snapshot.useRawConfig,
+            activeGroupId = snapshot.activeGroupId,
         )
         return configCache.getOrBuild(key) {
             ConfigGenerator.generate(
@@ -1384,6 +1490,7 @@ class SessionController(
                 hosts = snapshot.hosts,
                 rawConfig = snapshot.rawConfig,
                 useRawConfig = snapshot.useRawConfig,
+                activeGroupId = snapshot.activeGroupId,
             )
         }
     }
@@ -1494,6 +1601,8 @@ class SessionController(
             message = current.message,
             diagnosing = current.diagnosing,
             diagnostics = current.diagnostics,
+            exitLooking = current.exitLooking,
+            exitLookup = current.exitLookup,
             libboxLinked = TunnelRuntime.host?.capabilities?.libboxLinked == true,
             trafficAvailable = TunnelRuntime.host?.capabilities?.traffic == true,
             status = engineState.status,
@@ -1555,6 +1664,9 @@ class SessionController(
                     favorite = node.id in snapshot.favoriteIds,
                     region = io.github.thethreedays.singboxclient.core.NodeCatalog.region(node.name, node.server),
                     latencyMs = ewma[node.id],
+                    pinned = node.id in snapshot.pinnedNodeIds,
+                    timedOut = node.id in failed,
+                    subscription = snapshot.subscriptions.firstOrNull { node.id in it.nodeIds }?.name.orEmpty(),
                 )
             },
             subscriptions = snapshot.subscriptions.map { item ->
@@ -1563,8 +1675,15 @@ class SessionController(
                     name = item.name,
                     detail = "${item.nodeIds.size} 个节点",
                     remote = item.url != null,
+                    usedBytes = item.uploadBytes + item.downloadBytes,
+                    totalBytes = item.totalBytes,
+                    expireEpochSec = item.expireEpochSec,
                 )
             },
+            globalMode = snapshot.settings.globalMode,
+            shareLan = snapshot.settings.shareLan,
+            shareLanPort = snapshot.settings.shareLanPort,
+            activeGroupId = snapshot.activeGroupId,
             ruleSets = snapshot.ruleSets.map { item ->
                 RuleSetRow(
                     id = item.id,
@@ -1646,6 +1765,16 @@ class SessionController(
         is SSLException -> "证书校验失败"
         else -> "导入失败"
     }
+}
+
+private fun StoredSubscription.withUsage(result: FetchResult.Updated): StoredSubscription {
+    val usage = result.usage ?: return this
+    return copy(
+        uploadBytes = usage.uploadBytes,
+        downloadBytes = usage.downloadBytes,
+        totalBytes = usage.totalBytes,
+        expireEpochSec = usage.expireEpochSec,
+    )
 }
 
 private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }

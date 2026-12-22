@@ -50,11 +50,14 @@ fun HomeScreen(
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
     onSelect: (String) -> Unit = {},
+    onGlobalMode: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val connected = state.status == EngineStatus.Started || state.status == EngineStatus.Starting
     val selected = state.nodes.firstOrNull { it.selected }
+    val activeGroup = state.groups.firstOrNull { it.id == state.activeGroupId }
     val current = when {
+        activeGroup != null -> activeGroup.name
         state.autoSelect -> tx("自动选择", "Auto") + (state.recommendedName?.let { " · $it" } ?: "")
         else -> selected?.name ?: tx("未选择节点", "No node")
     }
@@ -96,6 +99,11 @@ fun HomeScreen(
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(22.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ModeChip(tx("规则模式", "Rule"), !state.globalMode, Modifier.weight(1f)) { onGlobalMode(false) }
+                ModeChip(tx("全局模式", "Global"), state.globalMode, Modifier.weight(1f)) { onGlobalMode(true) }
+            }
+            Spacer(Modifier.height(14.dp))
             GroupCard {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
@@ -153,6 +161,24 @@ fun HomeScreen(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun ModeChip(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier,
+        shape = MaterialTheme.shapes.large,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Text(
+            label,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            style = MaterialTheme.typography.titleSmall,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 

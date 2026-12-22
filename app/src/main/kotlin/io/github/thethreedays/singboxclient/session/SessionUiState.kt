@@ -19,6 +19,9 @@ data class NodeRow(
     val favorite: Boolean = false,
     val region: String = "",
     val latencyMs: Double? = null,
+    val pinned: Boolean = false,
+    val timedOut: Boolean = false,
+    val subscription: String = "",
 )
 
 @Immutable
@@ -27,6 +30,9 @@ data class SubscriptionRow(
     val name: String,
     val detail: String,
     val remote: Boolean,
+    val usedBytes: Long = 0,
+    val totalBytes: Long = 0,
+    val expireEpochSec: Long? = null,
 )
 
 @Immutable
@@ -109,4 +115,10 @@ data class SessionUiState(
     val panelEmail: String? = null,
     val panelPlan: String? = null,
     val panelUsage: String? = null,
+    val globalMode: Boolean = false,
+    val shareLan: Boolean = false,
+    val shareLanPort: Int = 10808,
+    val activeGroupId: String? = null,
+    val exitLooking: Boolean = false,
+    val exitLookup: String? = null,
 )
