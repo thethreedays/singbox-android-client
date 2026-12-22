@@ -13,6 +13,7 @@ import io.github.thethreedays.singboxclient.core.EngineState
 import io.github.thethreedays.singboxclient.core.EngineStatus
 import io.github.thethreedays.singboxclient.core.LibboxMissingException
 import io.github.thethreedays.singboxclient.storage.BlobNames
+import io.github.thethreedays.singboxclient.storage.BlobRead
 import io.github.thethreedays.singboxclient.storage.SecureBlobStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -39,6 +40,7 @@ class TunnelVpnService : VpnService() {
     private var stopJob: Job? = null
     private val engineLock = Any()
     private var engine: BoxEngine? = null
+    private var speedJob: Job? = null
     private var speedText = "航道正在保护网络连接"
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -84,18 +86,25 @@ class TunnelVpnService : VpnService() {
     }
 
     private suspend fun runEngine() {
+        // 恢复时会再 establish 一次。旧 TUN 的 fd 不关掉，系统里会留下一条没人读的接口。
+        establisher?.close()
         val bridge = TunEstablisher(this)
         establisher = bridge
         try {
             TunnelRuntime.state.value = EngineState(EngineStatus.Starting)
-            val config = SecureBlobStore(this).read(BlobNames.ACTIVE_CONFIG)
-                ?: error("没有可连接的配置")
+            val stored = SecureBlobStore(this).readResult(BlobNames.ACTIVE_CONFIG)
+            val config = when (stored) {
+                BlobRead.Missing -> error("没有可连接的配置")
+                is BlobRead.Unreadable -> error("连接配置无法解密")
+                is BlobRead.Ok -> stored.bytes
+            }
             val host = TunnelRuntime.host ?: error("引擎未注册")
             val created = host.create(bridge)
             synchronized(engineLock) { engine = created }
             TunnelRuntime.activeEngine = created
             created.start(config.toString(Charsets.UTF_8))
-            scope.launch {
+            speedJob?.cancel()
+            speedJob = scope.launch {
                 created.traffic.collect { sample -> updateSpeed(sample.upBytesPerSec, sample.downBytesPerSec) }
             }
             // start 返回后核心仍在跑。一直收集状态，直到断开把这个协程取消。
@@ -125,6 +134,8 @@ class TunnelVpnService : VpnService() {
     }
 
     private suspend fun releaseEngine() {
+        speedJob?.cancel()
+        speedJob = null
         val current = synchronized(engineLock) {
             val held = engine
             engine = null
@@ -137,6 +148,8 @@ class TunnelVpnService : VpnService() {
             current?.stop()
         } catch (_: Exception) {
         }
+        establisher?.close()
+        establisher = null
     }
 
     private fun updateSpeed(upBytesPerSec: Long, downBytesPerSec: Long) {

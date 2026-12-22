@@ -8,6 +8,7 @@ import android.net.VpnService
 import android.os.Build
 import android.system.OsConstants
 import io.github.thethreedays.singboxclient.core.Cidr
+import io.github.thethreedays.singboxclient.core.ConnectionOwnerIds
 import io.github.thethreedays.singboxclient.core.LogRedactor
 import io.github.thethreedays.singboxclient.core.PlatformBridge
 import io.github.thethreedays.singboxclient.core.TunSpec
@@ -110,10 +111,12 @@ internal class LibboxPlatform(
         destinationPort: Int,
     ): ConnectionOwner {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) error("查找连接归属需要 Android 10")
-        val uid = context.getSystemService(ConnectivityManager::class.java).getConnectionOwnerUid(
-            ipProtocol,
-            InetSocketAddress(sourceAddress, sourcePort),
-            InetSocketAddress(destinationAddress, destinationPort),
+        val uid = ConnectionOwnerIds.requireUid(
+            context.getSystemService(ConnectivityManager::class.java).getConnectionOwnerUid(
+                ipProtocol,
+                InetSocketAddress(sourceAddress, sourcePort),
+                InetSocketAddress(destinationAddress, destinationPort),
+            ),
         )
         val packages = context.packageManager.getPackagesForUid(uid)?.toList().orEmpty()
         return ConnectionOwner().apply {

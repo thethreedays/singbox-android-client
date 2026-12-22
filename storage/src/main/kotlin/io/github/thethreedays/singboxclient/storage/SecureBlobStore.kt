@@ -31,9 +31,11 @@ object BlobNames {
  * 文件放在 noBackupFilesDir。自动备份即使被系统打开，也拿不到这些字节。
  * 先写临时文件再改名，避免写到一半崩溃留下半截密文。
  */
-class SecureBlobStore(context: Context) {
+class SecureBlobStore(
+    context: Context,
+    private val cipher: BlobCipher = BlobCiphers.create(),
+) {
     private val directory = context.noBackupFilesDir
-    private val cipher = KeystoreCipher()
 
     suspend fun write(name: String, plain: ByteArray) = withContext(Dispatchers.IO) {
         val encrypted = cipher.encrypt(plain)
@@ -59,25 +61,52 @@ class SecureBlobStore(context: Context) {
         File(directory, "$name.tmp").delete()
     }
 
-    suspend fun read(name: String): ByteArray? = withContext(Dispatchers.IO) {
+    suspend fun read(name: String): ByteArray? = when (val result = readResult(name)) {
+        BlobRead.Missing, is BlobRead.Unreadable -> null
+        is BlobRead.Ok -> result.bytes
+    }
+
+    /**
+     * 缺文件和读失败要分开。读失败时密文还在，调用方不能把它当成新安装去覆盖。
+     */
+    suspend fun readResult(name: String): BlobRead = withContext(Dispatchers.IO) {
         val file = File(directory, name)
-        if (!file.exists()) return@withContext null
+        if (!file.exists()) return@withContext BlobRead.Missing
         try {
-            cipher.decrypt(file.readBytes())
+            BlobRead.Ok(cipher.decrypt(file.readBytes()))
         } catch (_: Exception) {
-            // 锁屏口令重置会使密钥失效。当成没有数据，而不是把坏密文反复抛给界面。
-            null
+            BlobRead.Unreadable("密文无法解密")
         }
     }
 }
 
-internal class KeystoreCipher {
-    fun deleteKey() {
+sealed class BlobRead {
+    data object Missing : BlobRead()
+    class Ok(val bytes: ByteArray) : BlobRead()
+    data class Unreadable(val reason: String) : BlobRead()
+}
+
+interface BlobCipher {
+    fun encrypt(plain: ByteArray): ByteArray
+    fun decrypt(blob: ByteArray): ByteArray
+    fun deleteKey()
+}
+
+/** 正式包始终走 Keystore。Robolectric 没有 AndroidKeyStore，测试可以换成内存实现。 */
+object BlobCiphers {
+    @Volatile
+    var override: BlobCipher? = null
+
+    fun create(): BlobCipher = override ?: KeystoreCipher()
+}
+
+internal class KeystoreCipher : BlobCipher {
+    override fun deleteKey() {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         keyStore.deleteEntry(ALIAS)
     }
 
-    fun encrypt(plain: ByteArray): ByteArray {
+    override fun encrypt(plain: ByteArray): ByteArray {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, secretKey())
         val iv = cipher.iv
@@ -89,7 +118,7 @@ internal class KeystoreCipher {
         return out
     }
 
-    fun decrypt(blob: ByteArray): ByteArray {
+    override fun decrypt(blob: ByteArray): ByteArray {
         require(blob.size > 1 + GCM_IV_BYTES + GCM_TAG_BYTES && blob[0] == VERSION) { "密文无法识别" }
         val iv = blob.copyOfRange(1, 1 + GCM_IV_BYTES)
         val body = blob.copyOfRange(1 + GCM_IV_BYTES, blob.size)

@@ -413,7 +413,7 @@ object ConfigGenerator {
             Protocols.VMESS -> {
                 put("uuid", node.secret)
                 put("security", node.method ?: "auto")
-                put("alter_id", 0)
+                put("alter_id", node.alterId)
             }
             else -> {
                 put("uuid", node.secret)
@@ -501,6 +501,11 @@ object ConfigGenerator {
                 "http" -> {
                     node.host?.let { put("host", buildJsonArray { add(it) }) }
                     node.path?.let { put("path", it) }
+                }
+                "httpupgrade" -> {
+                    // 1.14 的 httpupgrade 用字符串 host，不是 http 传输那种数组。
+                    node.path?.let { put("path", it) }
+                    node.host?.let { put("host", it) }
                 }
             }
         }

@@ -77,6 +77,7 @@ object ManualNode {
         if (draft.clientFingerprint.isNotBlank() && draft.clientFingerprint !in Protocols.FINGERPRINTS) {
             errors += "指纹不在允许列表里"
         }
+        if (Transports.rejected(draft.network)) errors += Transports.XHTTP_REASON
         return errors
     }
 

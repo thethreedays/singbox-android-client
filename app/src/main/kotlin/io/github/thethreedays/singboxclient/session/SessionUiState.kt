@@ -51,6 +51,8 @@ data class NodeTraffic(val nodeId: String, val name: String, val up: Long, val d
 
 data class SessionUiState(
     val busy: Boolean = false,
+    /** 第一次读配置册完成之前为 false。导入时的 busy 不能拿来挡引导页，否则每次刷新都会闪回启动页。 */
+    val loaded: Boolean = false,
     val testing: Boolean = false,
     val message: String? = null,
     val libboxLinked: Boolean = false,

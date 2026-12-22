@@ -66,13 +66,19 @@ internal class LibboxBoxEngine(
 
     override suspend fun start(configJson: String) = withContext(Dispatchers.IO) {
         states.value = EngineState(EngineStatus.Starting)
-        ensureSetup()
-        val server = checkNotNull(Libbox.newCommandServer(this@LibboxBoxEngine, LibboxPlatform(context, bridge)))
-        commandServer = server
-        server.start()
-        server.startOrReloadService(configJson, emptyOverrideOptions())
-        commandClient = connectGroupClient()
-        states.value = EngineState(EngineStatus.Started)
+        try {
+            ensureSetup()
+            val server = checkNotNull(Libbox.newCommandServer(this@LibboxBoxEngine, LibboxPlatform(context, bridge)))
+            commandServer = server
+            server.start()
+            server.startOrReloadService(configJson, emptyOverrideOptions())
+            commandClient = connectGroupClient()
+            states.value = EngineState(EngineStatus.Started)
+        } catch (error: Throwable) {
+            // 已经挂上 CommandServer 再失败时，不关掉会留下套接字和半启动的核心。
+            runCatching { stop() }
+            throw error
+        }
     }
 
     override suspend fun reload(configJson: String) = withContext(Dispatchers.IO) {
@@ -104,6 +110,17 @@ internal class LibboxBoxEngine(
         if (id.isBlank()) return@withContext false
         client.closeConnection(id)
         true
+    }
+
+    override suspend fun selectOutbound(group: String, outbound: String): Boolean = withContext(Dispatchers.IO) {
+        val client = commandClient ?: return@withContext false
+        if (group.isBlank() || outbound.isBlank()) return@withContext false
+        return@withContext try {
+            client.selectOutbound(group, outbound)
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     override fun serviceStop() {

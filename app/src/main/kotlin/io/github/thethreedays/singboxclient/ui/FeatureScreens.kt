@@ -23,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.activity.compose.BackHandler
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -53,6 +54,7 @@ fun MoreScreen(
     var page by remember { mutableStateOf("menu") }
     var editing by remember { mutableStateOf<String?>(null) }
     var shareId by remember { mutableStateOf<String?>(null) }
+    BackHandler(enabled = page != "menu") { page = OverlayBack.closeMore(page) }
     when (page) {
         "logs" -> LogScreen(session, state.appLock, Modifier.fillMaxSize().then(modifier)) { page = "menu" }
         "rules" -> RuleSetScreen(state, session, modifier) { page = "menu" }

@@ -2,10 +2,10 @@ package io.github.thethreedays.singboxclient.ui
 
 import android.content.ComponentName
 import android.content.Intent
-import android.os.Looper
 import android.view.ViewGroup
 import androidx.test.core.app.ApplicationProvider
 import io.github.thethreedays.singboxclient.HangxianApp
+import io.github.thethreedays.singboxclient.pumpMain
 import io.github.thethreedays.singboxclient.tunnel.TunnelControlService
 import io.github.thethreedays.singboxclient.tunnel.TunnelMessages
 import java.io.File
@@ -42,15 +42,15 @@ class MainActivityLaunchTest {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val activity = controller.get()
         val deadline = System.currentTimeMillis() + 5_000
-        while (app.session.state.value.busy && System.currentTimeMillis() < deadline) {
-            shadowOf(Looper.getMainLooper()).idle()
-            Thread.sleep(20)
+        while ((!app.session.state.value.loaded || app.session.state.value.busy) && System.currentTimeMillis() < deadline) {
+            pumpMain(20)
         }
-        shadowOf(Looper.getMainLooper()).idle()
+        pumpMain(50)
 
         val crashLog = File(app.noBackupFilesDir, "crash.log")
         assertFalse("startup wrote crash.log: ${crashLog.takeIf { it.exists() }?.readText()}", crashLog.exists())
         assertFalse(app.session.state.value.busy)
+        assertTrue(app.session.state.value.loaded)
         assertTrue(app.session.state.value.panelNotices.isEmpty())
         assertFalse(activity.isFinishing)
         assertFalse(activity.isDestroyed)

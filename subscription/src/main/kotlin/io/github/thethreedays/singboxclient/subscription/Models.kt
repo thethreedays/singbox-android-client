@@ -54,6 +54,8 @@ data class ProxyNode(
      * 只有用户打开跳跃开关才写进配置。单端口更兼容，所以默认不用这段。
      */
     val hopPorts: String? = null,
+    /** 旧版 VMess 的 alterId。0 是现行默认，非 0 才写进节点身份。 */
+    val alterId: Int = 0,
 ) {
     /** 给 sing-box 用的出站标签。取哈希前缀，日志里出现标签时看不出密码。 */
     val tag: String get() = "n-" + id.take(16)
@@ -170,7 +172,22 @@ data class StoredRuleSet(
 data class ParseResult(
     val nodes: List<ProxyNode>,
     val skipped: Int,
+    /** 跳过原因给界面看。不含服务器或密钥。 */
+    val skipReasons: List<String> = emptyList(),
 )
+
+internal object Transports {
+    const val XHTTP_REASON = "不支持 xhttp 传输"
+
+    fun rejected(network: String?): Boolean {
+        val type = network?.trim()?.lowercase().orEmpty()
+        return type == "xhttp" || type == "splithttp"
+    }
+
+    fun pathOf(values: Map<String, String>): String? =
+        values["path"] ?: values["serviceName"] ?: values["service-name"] ?: values["service_name"]
+            ?: values["grpc-service-name"]
+}
 
 data class MergeStats(
     val added: Int,

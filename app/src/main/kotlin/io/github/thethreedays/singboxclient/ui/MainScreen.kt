@@ -29,6 +29,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.activity.compose.BackHandler
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,11 +59,21 @@ fun MainScreen(session: SessionController) {
         snackbar.showSnackbar(message)
         session.consumeMessage()
     }
+    if (!state.loaded) {
+        // 配置还没读完时，应用锁和引导标记都还是默认值。先停在空白页，避免闪出错误的界面。
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+        return
+    }
     AppLock(enabled = state.appLock, onDuress = session::submitDuress) {
     ProtectWindow(state.secureScreen)
     if (!state.onboarded) {
         OnboardingScreen(session)
         return@AppLock
+    }
+    BackHandler(enabled = showSettings || editingNode != null) {
+        val next = OverlayBack.closeMain(showSettings, editingNode)
+        showSettings = next.first
+        editingNode = next.second
     }
     BoxWithConstraints {
     val wide = maxWidth >= 600.dp

@@ -75,6 +75,22 @@ interface BoxEngine {
 
     /** @return false 表示当前没有命令通道，界面应提示而不是假装已经断开。 */
     suspend fun closeConnection(id: String): Boolean
+
+    /**
+     * 在已启动的 selector 上切换出站。false 表示这次没交给核心，
+     * 调用方应改写配置并重连，避免界面选中的节点和实际流量不一致。
+     */
+    suspend fun selectOutbound(group: String, outbound: String): Boolean = false
+}
+
+/** 系统查不到连接归属时返回 [INVALID_UID]。把它当成合法 uid 会把流量记到错误的应用上。 */
+object ConnectionOwnerIds {
+    const val INVALID_UID = -1
+
+    fun requireUid(uid: Int): Int {
+        if (uid < 0) error("找不到连接归属")
+        return uid
+    }
 }
 
 interface EngineHost {

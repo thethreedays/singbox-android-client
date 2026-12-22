@@ -34,17 +34,23 @@ internal class NodeFactory(
         peerPublicKey: String? = null,
         preSharedKey: String? = null,
         hopPorts: String? = null,
+        alterId: Int = 0,
     ): ProxyNode? {
         if (protocol !in Protocols.PROXY) return null
+        // 1.14 没有 xhttp。放进节点列表只会在连接时失败，导入时就拒绝。
+        if (Transports.rejected(network)) return null
         val normalizedServer = normalizeServer(server) ?: return null
         if (port !in 1..65535) return null
         if (secret.isBlank()) return null
+        val safeAlterId = alterId.coerceAtLeast(0)
         // 新字段为空时不参与哈希，这样旧节点的 id 不变，延迟记录还能对上。
         val extra = listOf(realityPublicKey, realityShortId, clientFingerprint, localAddress, peerPublicKey, preSharedKey, hopPorts)
-        val id = if (extra.all { it.isNullOrBlank() }) {
+        val id = if (extra.all { it.isNullOrBlank() } && safeAlterId == 0) {
             fingerprint(protocol, normalizedServer, port, secret, method, network, path, host, sni, alpn, flow, congestion, tls)
-        } else {
+        } else if (safeAlterId == 0) {
             fingerprint(protocol, normalizedServer, port, secret, method, network, path, host, sni, alpn, flow, congestion, tls, *extra.toTypedArray())
+        } else {
+            fingerprint(protocol, normalizedServer, port, secret, method, network, path, host, sni, alpn, flow, congestion, tls, *extra.toTypedArray(), safeAlterId)
         }
         val display = name.trim().ifBlank { "$protocol $normalizedServer $port" }
         return ProxyNode(
@@ -71,6 +77,7 @@ internal class NodeFactory(
             peerPublicKey = peerPublicKey.blankToNull(),
             preSharedKey = preSharedKey.blankToNull(),
             hopPorts = HopPorts.normalize(hopPorts),
+            alterId = safeAlterId,
         )
     }
 

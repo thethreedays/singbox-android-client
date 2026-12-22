@@ -46,6 +46,8 @@ object TunnelMessages {
     const val CLOSE = 6
     const val URLTEST = 7
     const val URLTEST_RESULT = 8
+    const val SELECT = 9
+    const val SELECT_RESULT = 10
     const val ACTION = "io.github.thethreedays.singboxclient.action.CONTROL"
 
     const val STATUS = "status"
@@ -60,6 +62,9 @@ object TunnelMessages {
     const val TAG = "tag"
     const val DELAY = "delay"
     const val ROWS = "rows"
+    const val GROUP = "group"
+    const val OUTBOUND = "outbound"
+    const val OK = "ok"
 }
 
 class TunnelControlService : Service() {
@@ -89,6 +94,17 @@ class TunnelControlService : Service() {
                 }
                 true
             }
+            TunnelMessages.SELECT -> {
+                val group = message.data?.getString(TunnelMessages.GROUP).orEmpty()
+                val outbound = message.data?.getString(TunnelMessages.OUTBOUND).orEmpty()
+                val request = message.data?.getInt(TunnelMessages.REQUEST) ?: 0
+                val replyTo = message.replyTo
+                scope.launch {
+                    val ok = TunnelRuntime.activeEngine?.selectOutbound(group, outbound) == true
+                    if (replyTo != null) send(replyTo, selectMessage(request, ok))
+                }
+                true
+            }
             else -> false
         }
     }
@@ -102,7 +118,11 @@ class TunnelControlService : Service() {
             launch {
                 TunnelRuntime.state.collect { state ->
                     broadcast(stateMessage(state))
-                    if (state.status == EngineStatus.Started) watchEngine()
+                    if (state.status == EngineStatus.Started) {
+                        watchEngine()
+                    } else if (state.status == EngineStatus.Stopped) {
+                        engineWatch.bind(null)
+                    }
                 }
             }
         }
@@ -115,15 +135,12 @@ class TunnelControlService : Service() {
 
     override fun onDestroy() {
         watch?.cancel()
+        engineWatch.bind(null)
         super.onDestroy()
     }
 
-    private var engineJob: Job? = null
-
-    private fun watchEngine() {
-        if (engineJob?.isActive == true) return
-        val engine = TunnelRuntime.activeEngine ?: return
-        engineJob = scope.launch {
+    private val engineWatch = EngineWatch(scope) { engine ->
+        scope.launch {
             launch {
                 engine.traffic.collect { sample ->
                     broadcast(Message.obtain(null, TunnelMessages.TRAFFIC).apply {
@@ -146,6 +163,10 @@ class TunnelControlService : Service() {
                 }
             }
         }
+    }
+
+    private fun watchEngine() {
+        engineWatch.bind(TunnelRuntime.activeEngine)
     }
 
     private suspend fun probe(tag: String): Int {
@@ -195,6 +216,14 @@ class TunnelControlService : Service() {
             }
         }
 
+    private fun selectMessage(request: Int, ok: Boolean): Message =
+        Message.obtain(null, TunnelMessages.SELECT_RESULT).apply {
+            data = android.os.Bundle().apply {
+                putInt(TunnelMessages.REQUEST, request)
+                putBoolean(TunnelMessages.OK, ok)
+            }
+        }
+
     private fun rowOf(connection: LiveConnection): String = listOf(
         connection.id,
         connection.outbound,
@@ -212,6 +241,7 @@ object TunnelLink {
     private val remote = RemoteEngine()
     private val requests = AtomicInteger()
     private val pending = ConcurrentHashMap<Int, CompletableDeferred<Int>>()
+    private val pendingSelect = ConcurrentHashMap<Int, CompletableDeferred<Boolean>>()
     private var bound = false
 
     private val incoming = Messenger(Handler(Looper.getMainLooper()) { message ->
@@ -253,6 +283,11 @@ object TunnelLink {
                     remote.results.tryEmit(UrlTestResult(tag, delay, System.currentTimeMillis()))
                 }
                 pending.remove(request)?.complete(delay)
+                true
+            }
+            TunnelMessages.SELECT_RESULT -> {
+                val request = data?.getInt(TunnelMessages.REQUEST) ?: return@Handler false
+                pendingSelect.remove(request)?.complete(data.getBoolean(TunnelMessages.OK))
                 true
             }
             else -> false
@@ -315,6 +350,24 @@ object TunnelLink {
         return waiter
     }
 
+    internal fun requestSelect(group: String, outbound: String): CompletableDeferred<Boolean> {
+        val id = requests.incrementAndGet()
+        val waiter = CompletableDeferred<Boolean>()
+        pendingSelect[id] = waiter
+        val message = Message.obtain(null, TunnelMessages.SELECT)
+        message.replyTo = incoming
+        message.data = android.os.Bundle().apply {
+            putInt(TunnelMessages.REQUEST, id)
+            putString(TunnelMessages.GROUP, group)
+            putString(TunnelMessages.OUTBOUND, outbound)
+        }
+        if (!send(message)) {
+            pendingSelect.remove(id)
+            waiter.complete(false)
+        }
+        return waiter
+    }
+
     internal fun requestClose(id: String) {
         val message = Message.obtain(null, TunnelMessages.CLOSE)
         message.data = android.os.Bundle().apply { putString(TunnelMessages.TAG, id) }
@@ -348,6 +401,25 @@ object TunnelLink {
     }
 }
 
+/**
+ * 引擎换了就取消旧收集。恢复网络会新建 [BoxEngine]，继续订旧流量会让界面停住。
+ */
+internal class EngineWatch(
+    private val scope: CoroutineScope,
+    private val start: (BoxEngine) -> Job,
+) {
+    private var job: Job? = null
+    var watched: BoxEngine? = null
+        private set
+
+    fun bind(engine: BoxEngine?) {
+        if (engine === watched && (engine == null || job?.isActive == true)) return
+        job?.cancel()
+        watched = engine
+        job = if (engine == null) null else start(engine)
+    }
+}
+
 internal object CoreFanout {
     var send: ((Message) -> Unit)? = null
 }
@@ -376,5 +448,9 @@ private class RemoteEngine : BoxEngine {
     override suspend fun closeConnection(id: String): Boolean {
         TunnelLink.requestClose(id)
         return true
+    }
+
+    override suspend fun selectOutbound(group: String, outbound: String): Boolean {
+        return withTimeoutOrNull(3_000) { TunnelLink.requestSelect(group, outbound).await() } == true
     }
 }

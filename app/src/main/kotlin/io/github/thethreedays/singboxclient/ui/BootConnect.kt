@@ -11,7 +11,8 @@ class BootConnect : BroadcastReceiver() {
         if (intent?.action != Intent.ACTION_BOOT_COMPLETED) return
         val app = context.applicationContext as? HangxianApp ?: return
         if (!app.sessionReady()) return
-        if (!app.session.shouldConnectOnBoot()) return
-        app.session.connect()
+        // 配置册是异步读的。广播返回前进程可能被收掉，所以用 goAsync 等到 ready 再看开机连接。
+        val pending = goAsync()
+        app.session.connectOnBoot { pending.finish() }
     }
 }

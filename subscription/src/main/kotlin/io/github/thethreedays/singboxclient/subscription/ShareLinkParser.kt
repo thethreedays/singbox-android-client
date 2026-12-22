@@ -11,9 +11,15 @@ internal object ShareLinkParser {
     fun parseLines(text: String, factory: NodeFactory = NodeFactory()): ParseResult {
         val nodes = LinkedHashMap<String, ProxyNode>()
         var skipped = 0
+        val reasons = LinkedHashSet<String>()
         for (line in text.lineSequence()) {
             val trimmed = line.trim()
             if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith("//")) continue
+            if (rejectedShareTransport(trimmed)) {
+                skipped += 1
+                reasons += Transports.XHTTP_REASON
+                continue
+            }
             val node = parse(trimmed, factory)
             if (node == null) {
                 skipped += 1
@@ -22,7 +28,7 @@ internal object ShareLinkParser {
                 nodes.putIfAbsent(node.id, node)
             }
         }
-        return ParseResult(nodes.values.toList(), skipped)
+        return ParseResult(nodes.values.toList(), skipped, reasons.toList())
     }
 
     fun parse(line: String, factory: NodeFactory): ProxyNode? {
@@ -66,7 +72,7 @@ internal object ShareLinkParser {
             port = parts.port,
             secret = secret,
             network = query["type"] ?: query["network"],
-            path = query["path"],
+            path = Transports.pathOf(query),
             host = query["host"],
             sni = query["sni"] ?: query["peer"],
             alpn = query["alpn"],
@@ -120,10 +126,11 @@ internal object ShareLinkParser {
             secret = field("id"),
             method = field("scy").ifBlank { "auto" },
             network = field("net").ifBlank { "tcp" },
-            path = field("path"),
+            path = field("path").ifBlank { field("serviceName") }.ifBlank { field("service-name") },
             host = field("host"),
             sni = field("sni").ifBlank { field("host") },
             tls = tls,
+            alterId = field("aid").toIntOrNull() ?: 0,
         )
     }
 
@@ -172,6 +179,18 @@ internal object ShareLinkParser {
             secret = password,
             method = method,
         )
+    }
+
+    private fun rejectedShareTransport(line: String): Boolean {
+        val scheme = line.substringBefore("://", "").lowercase()
+        if (scheme == "vmess") {
+            val json = runCatching { decodeBase64Flexible(line.substringAfter("://")).toString(Charsets.UTF_8) }.getOrNull()
+                ?: return false
+            val net = Regex(""""net"\s*:\s*"([^"]+)"""").find(json)?.groupValues?.get(1)
+            return Transports.rejected(net)
+        }
+        val query = parseQuery(line.substringAfter("://").substringBefore('#').substringAfter('?', ""))
+        return Transports.rejected(query["type"] ?: query["network"])
     }
 
     private fun decodeUserInfo(userInfo: String): String {

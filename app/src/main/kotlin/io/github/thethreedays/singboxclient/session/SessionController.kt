@@ -95,7 +95,7 @@ class SessionController(
     private var watchedEngine: BoxEngine? = null
     private var engineJob: Job? = null
 
-    private val states = MutableStateFlow(SessionUiState(busy = true))
+    private val states = MutableStateFlow(SessionUiState(busy = true, loaded = false))
     val state: StateFlow<SessionUiState> = states
 
     private val trafficState = MutableStateFlow(TrafficSample())
@@ -118,25 +118,37 @@ class SessionController(
 
     init {
         scope.launch {
-            book = withContext(Dispatchers.IO) { repository.load() }
-            panel = withContext(Dispatchers.IO) { panelRepository.load() }
-            rememberSecrets()
-            states.update { it.copy(busy = false) }
-            publish()
-            syncSchedule()
-            if (!ready.isCompleted) ready.complete(Unit)
-            launch { trafficHistory.warm() }
-            watchNetwork()
-            panel?.let { stored ->
-                launch {
-                    try {
-                        refreshPanelAccount(stored, announce = false)
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        logs.post(LogLevel.WARN, "面板", "暂时无法刷新")
+            try {
+                book = withContext(Dispatchers.IO) { repository.load() }
+                panel = withContext(Dispatchers.IO) { panelRepository.load() }
+                rememberSecrets()
+                if (repository.unreadable) {
+                    // 解密失败不能当成新安装。先提示，并且后面的写入会被仓库拒绝。
+                    message("本地配置无法解密，已保留原文件。")
+                }
+                states.update { it.copy(busy = false, loaded = true) }
+                publish()
+                syncSchedule()
+                launch { trafficHistory.warm() }
+                watchNetwork()
+                panel?.let { stored ->
+                    launch {
+                        try {
+                            refreshPanelAccount(stored, announce = false)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            logs.post(LogLevel.WARN, "面板", "暂时无法刷新")
+                        }
                     }
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                states.update { it.copy(busy = false, loaded = true) }
+                message("本地配置读取失败")
+            } finally {
+                if (!ready.isCompleted) ready.complete(Unit)
             }
         }
         scope.launch {
@@ -235,6 +247,9 @@ class SessionController(
             } else {
                 mutate { it.copy(autoSelect = false, selectedNodeId = id) }
             }
+            if (TunnelRuntime.state.value.status == EngineStatus.Started) {
+                switchLiveOutbound()
+            }
         }
     }
 
@@ -257,16 +272,27 @@ class SessionController(
             return
         }
         scope.launch {
-            val config = withContext(Dispatchers.Default) { buildConfig() }
-            // 配置含密钥，写进加密文件。不能放进启动服务的 Intent。
-            withContext(Dispatchers.IO) {
-                store.write(BlobNames.ACTIVE_CONFIG, config.toByteArray(Charsets.UTF_8))
-            }
-            val prepare = VpnService.prepare(appContext)
-            if (prepare != null) {
-                vpnRequests.emit(prepare)
-            } else {
-                startService()
+            try {
+                ready.await()
+                if (repository.unreadable) {
+                    message("本地配置无法解密，已保留原文件。")
+                    return@launch
+                }
+                val config = withContext(Dispatchers.Default) { buildConfig() }
+                // 配置含密钥，写进加密文件。不能放进启动服务的 Intent。
+                withContext(Dispatchers.IO) {
+                    store.write(BlobNames.ACTIVE_CONFIG, config.toByteArray(Charsets.UTF_8))
+                }
+                val prepare = VpnService.prepare(appContext)
+                if (prepare != null) {
+                    vpnRequests.emit(prepare)
+                } else {
+                    startService()
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                message(connectFailure(error))
             }
         }
     }
@@ -846,6 +872,25 @@ class SessionController(
 
     fun shouldConnectOnBoot(): Boolean = book.autoConnectBoot
 
+    suspend fun awaitReady() {
+        ready.await()
+    }
+
+    fun connectOnBoot(onDone: () -> Unit) {
+        scope.launch {
+            try {
+                ready.await()
+                if (book.autoConnectBoot) connect()
+            } finally {
+                onDone()
+            }
+        }
+    }
+
+    fun noteNotificationsDenied() {
+        message("通知权限未授予，到期提醒会显示在应用内")
+    }
+
     fun toggleFavorite(id: String) {
         scope.launch {
             mutate { current ->
@@ -978,6 +1023,7 @@ class SessionController(
             logs.post(LogLevel.INFO, "刷新", "省电，这一轮不访问网络")
             return
         }
+        var transient: Exception? = null
         if (RefreshPolicy.subscriptionsDue(snapshot.settings.subscriptionUpdateHours)) {
             for (item in snapshot.subscriptions.toList()) {
                 val url = item.url ?: continue
@@ -995,6 +1041,7 @@ class SessionController(
                 } catch (error: Exception) {
                     // 失败留下这一份订阅原来的节点。不把异常原文写进日志，里面可能有地址。
                     logs.post(LogLevel.WARN, "订阅", safeMessage(error))
+                    if (error is IOException) transient = error
                 }
             }
         }
@@ -1015,8 +1062,11 @@ class SessionController(
                 throw cancelled
             } catch (error: Exception) {
                 logs.post(LogLevel.WARN, "规则", safeMessage(error))
+                if (error is IOException) transient = error
             }
         }
+        // 网络失败要让 Worker 重试。先不记刷新时间，否则下一轮会被间隔挡住。
+        if (transient != null) throw transient
         MaintenanceClock.mark(appContext)
     }
 
@@ -1074,6 +1124,8 @@ class SessionController(
         }
         io.github.thethreedays.singboxclient.core.ExpiryReminder.message(account.expireAtEpochSec, System.currentTimeMillis() / 1000)?.let { reminder ->
             ExpiryNotifier.show(appContext, reminder)
+            // 通知权限可能被拒。到期文案同时放进面板提示，打开应用就能看见。
+            if (reminder !in panelNotices) panelNotices = panelNotices + reminder
         }
         rememberSecrets()
         publish()
@@ -1097,14 +1149,18 @@ class SessionController(
             return
         }
         if (parsed.nodes.isEmpty()) {
-            if (announce) message("没有解析到节点")
+            if (announce) message(parsed.skipReasons.firstOrNull() ?: "没有解析到节点")
             return
         }
         mutate { current ->
             ProfileEditor.upsert(current, subscription, parsed.nodes, System.currentTimeMillis()).first
         }
         if (announce) {
-            val skipped = if (parsed.skipped > 0) "，跳过 ${parsed.skipped} 条" else ""
+            val skipped = when {
+                parsed.skipReasons.isNotEmpty() -> "，${parsed.skipReasons.first()}"
+                parsed.skipped > 0 -> "，跳过 ${parsed.skipped} 条"
+                else -> ""
+            }
             message("已导入 ${parsed.nodes.size} 个节点$skipped")
         } else {
             logs.post(LogLevel.INFO, "订阅", "已更新 ${parsed.nodes.size} 个节点")
@@ -1112,15 +1168,60 @@ class SessionController(
     }
 
     private suspend fun mutate(block: (ProfileSnapshot) -> ProfileSnapshot) {
+        if (repository.unreadable) {
+            message("本地配置无法解密，已保留原文件。")
+            return
+        }
         book = withContext(Dispatchers.IO) { repository.update { current -> current.withActive(block(current.active)) } }
         publish()
     }
 
     private fun updateBook(block: (ProfileBook) -> ProfileBook) {
         scope.launch {
+            if (repository.unreadable) {
+                message("本地配置无法解密，已保留原文件。")
+                return@launch
+            }
             book = withContext(Dispatchers.IO) { repository.update(block) }
             publish()
         }
+    }
+
+    private suspend fun switchLiveOutbound() {
+        try {
+            val config = withContext(Dispatchers.Default) { buildConfig() }
+            withContext(Dispatchers.IO) {
+                store.write(BlobNames.ACTIVE_CONFIG, config.toByteArray(Charsets.UTF_8))
+            }
+            val outbound = proxyDefault(config)
+            val switched = outbound != null &&
+                TunnelRuntime.activeEngine?.selectOutbound("proxy", outbound) == true
+            if (!switched) {
+                // selector 切不过去时整段重连。ACTIVE_CONFIG 已经是新节点，恢复后不会回到旧出口。
+                ContextCompat.startForegroundService(
+                    appContext,
+                    Intent(appContext, TunnelVpnService::class.java).setAction(TunnelVpnService.ACTION_RECOVER),
+                )
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            message(connectFailure(error))
+        }
+    }
+
+    private fun proxyDefault(config: String): String? = runCatching {
+        val root = kotlinx.serialization.json.Json.parseToJsonElement(config)
+            as kotlinx.serialization.json.JsonObject
+        val outbounds = root["outbounds"] as kotlinx.serialization.json.JsonArray
+        outbounds.map { it as kotlinx.serialization.json.JsonObject }
+            .first { (it["tag"] as kotlinx.serialization.json.JsonPrimitive).content == "proxy" }
+            .let { (it["default"] as kotlinx.serialization.json.JsonPrimitive).content }
+    }.getOrNull()
+
+    private fun connectFailure(error: Exception): String {
+        val text = error.message?.trim().orEmpty()
+        return if (text.isNotEmpty() && text.length <= 80 && !text.contains("://")) text else "连接失败"
     }
 
     private fun powerSaveMode(): Boolean {
@@ -1269,6 +1370,7 @@ class SessionController(
         val current = states.value
         states.value = SessionUiState(
             busy = current.busy,
+            loaded = current.loaded,
             testing = current.testing,
             message = current.message,
             libboxLinked = TunnelRuntime.host?.capabilities?.libboxLinked == true,

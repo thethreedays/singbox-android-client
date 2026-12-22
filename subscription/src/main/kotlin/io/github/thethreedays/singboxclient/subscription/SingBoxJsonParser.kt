@@ -26,10 +26,17 @@ internal object SingBoxJsonParser {
         }
         val nodes = LinkedHashMap<String, ProxyNode>()
         var skipped = 0
+        val reasons = LinkedHashSet<String>()
         for (item in outbounds) {
             val obj = item as? JsonObject
             if (obj == null) {
                 skipped += 1
+                continue
+            }
+            val transportType = (obj["transport"] as? JsonObject)?.string("type")
+            if (Transports.rejected(transportType)) {
+                skipped += 1
+                reasons += Transports.XHTTP_REASON
                 continue
             }
             val node = toNode(obj, factory)
@@ -40,13 +47,14 @@ internal object SingBoxJsonParser {
                 nodes.putIfAbsent(node.id, node)
             }
         }
-        return ParseResult(nodes.values.toList(), skipped)
+        return ParseResult(nodes.values.toList(), skipped, reasons.toList())
     }
 
     private fun toNode(obj: JsonObject, factory: NodeFactory): ProxyNode? {
         val type = obj.string("type") ?: return null
         if (type !in Protocols.PROXY) return null
         val tls = obj["tls"] as? JsonObject
+        val reality = tls?.get("reality") as? JsonObject
         val transport = obj["transport"] as? JsonObject
         val secret = when (type) {
             Protocols.SHADOWSOCKS, Protocols.TROJAN, Protocols.HYSTERIA2 -> obj.string("password")
@@ -71,8 +79,13 @@ internal object SingBoxJsonParser {
             alpn = (tls?.get("alpn") as? JsonArray)?.joinToString(",") { it.jsonPrimitive.content },
             flow = obj.string("flow"),
             congestion = obj.string("congestion_control"),
-            tls = tls?.boolean("enabled") == true || type == Protocols.HYSTERIA2 || type == Protocols.TUIC,
+            tls = tls?.boolean("enabled") == true || type == Protocols.HYSTERIA2 || type == Protocols.TUIC ||
+                reality?.string("public_key") != null,
             insecureRequested = tls?.boolean("insecure") == true,
+            realityPublicKey = reality?.string("public_key"),
+            realityShortId = reality?.string("short_id"),
+            clientFingerprint = (tls?.get("utls") as? JsonObject)?.string("fingerprint"),
+            alterId = obj.int("alter_id") ?: 0,
         )
     }
 

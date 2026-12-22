@@ -24,7 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
-class HangxianApp : Application(), Configuration.Provider {
+open class HangxianApp : Application(), Configuration.Provider {
     // 会话加载完就会调用 WorkManager.getInstance。默认初始化器没跑到时，
     // 这里让它按需初始化，避免主线程协程抛 IllegalStateException 把进程打死。
     override val workManagerConfiguration: Configuration
