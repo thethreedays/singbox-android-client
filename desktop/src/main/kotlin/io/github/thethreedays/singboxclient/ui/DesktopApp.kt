@@ -128,7 +128,8 @@ private fun Onboarding(session: DesktopSession) {
 @Composable
 private fun MainPane(session: DesktopSession, state: SessionUiState, snackbar: SnackbarHostState) {
     var tab by remember { mutableIntStateOf(0) }
-    var page by remember { mutableStateOf<String?>(null) }
+    val backStack = remember { mutableStateListOf<String>() }
+    val page = DesktopNav.current(backStack)
     Scaffold(containerColor = MaterialTheme.colorScheme.background, snackbarHost = { SnackbarHost(snackbar) }) { padding ->
         Row(Modifier.padding(padding).fillMaxSize()) {
             Column(
@@ -137,9 +138,12 @@ private fun MainPane(session: DesktopSession, state: SessionUiState, snackbar: S
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Tab.entries.forEachIndexed { index, item ->
-                    val selected = tab == index && page == null
+                    val selected = tab == index && backStack.isEmpty()
                     Column(
-                        Modifier.clip(RoundedCornerShape(16.dp)).clickable { tab = index; page = null }.padding(8.dp),
+                        Modifier.clip(RoundedCornerShape(16.dp)).clickable {
+                            tab = index
+                            DesktopNav.selectTab(backStack)
+                        }.padding(8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Box(
@@ -151,23 +155,23 @@ private fun MainPane(session: DesktopSession, state: SessionUiState, snackbar: S
                 }
             }
             Box(Modifier.weight(1f).fillMaxHeight()) {
+                val onBack = { DesktopNav.back(backStack) }
                 when (page) {
-                    "settings" -> SettingsPage(session, state) { page = null }
-                    "advanced" -> AdvancedPage(session, state) { page = "settings" }
-                    "diagnostics" -> DiagnosticsPage(session, state) { page = "settings" }
-                    "rules" -> RulesPage(session, state) { page = "advanced" }
-                    "security" -> SecurityPage(session, state) { page = "advanced" }
-                    "logs" -> LogsPage(session, state) { page = null }
-                    "panel" -> PanelPage(session, state) { page = null }
-                    "profiles" -> ProfilesPage(session, state) { page = null }
-                    "backup" -> BackupPage(session) { page = null }
-                    "manual" -> ManualPage(session) { page = null }
+                    "settings" -> SettingsPage(session, state, onBack)
+                    "diagnostics" -> DiagnosticsPage(session, state, onBack)
+                    "rules" -> RulesPage(session, state, onBack)
+                    "security" -> SecurityPage(session, state, onBack)
+                    "logs" -> LogsPage(session, state, onBack)
+                    "panel" -> PanelPage(session, state, onBack)
+                    "profiles" -> ProfilesPage(session, state, onBack)
+                    "backup" -> BackupPage(session, onBack)
+                    "manual" -> ManualPage(session, onBack)
                     else -> when (Tab.entries[tab]) {
                         Tab.Home -> HomePage(session, state)
                         Tab.Subscriptions -> SubscriptionsPage(session, state)
-                        Tab.Nodes -> NodesPage(session, state) { page = "manual" }
+                        Tab.Nodes -> NodesPage(session, state) { DesktopNav.open(backStack, "manual") }
                         Tab.Traffic -> TrafficPage(session, state)
-                        Tab.More -> MorePage(state, onOpen = { page = it })
+                        Tab.More -> MorePage(state, onOpen = { DesktopNav.open(backStack, it) })
                     }
                 }
             }
@@ -420,10 +424,7 @@ private fun SettingsPage(session: DesktopSession, state: SessionUiState, onBack:
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(0, 6, 12, 24).forEach { hours -> Chip(if (hours == 0) phrase("关闭") else "${hours}h", state.subscriptionUpdateHours == hours) { session.setSubscriptionInterval(hours) } }
         }
-        MoreRow(phrase("高级设置")) { /* parent handles via More; keep a local jump */ }
-        Secondary(phrase("打开高级设置")) { session.consumeMessage() }
-        Text(phrase("高级设置请从更多页的设置进入后，使用下面的入口。"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        // 设置页自己再挂高级入口，避免用户找不到。
+        Text(phrase("高级设置"), style = MaterialTheme.typography.titleMedium)
         AdvancedInline(session, state)
     }
 }
@@ -470,14 +471,6 @@ private fun AdvancedInline(session: DesktopSession, state: SessionUiState) {
     Toggle(phrase("后量子曲线"), phrase("默认打开。"), state.postQuantum) { session.setTls(state.utlsFingerprint, state.ech, it) }
     Toggle(phrase("TLS 分片"), phrase("默认关闭。"), state.tlsFragment) { session.setEvasion(it, state.recordFragment, state.muxPadding, state.blockQuic, state.portHop) }
     Toggle(phrase("阻断 QUIC"), phrase("默认关闭。"), state.blockQuic) { session.setEvasion(state.tlsFragment, state.recordFragment, state.muxPadding, it, state.portHop) }
-}
-
-@Composable
-private fun AdvancedPage(session: DesktopSession, state: SessionUiState, onBack: () -> Unit) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp)) {
-        Back(onBack)
-        AdvancedInline(session, state)
-    }
 }
 
 @Composable
