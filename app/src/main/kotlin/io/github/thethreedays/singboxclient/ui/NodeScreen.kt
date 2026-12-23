@@ -1,6 +1,5 @@
 package io.github.thethreedays.singboxclient.ui
 
-import android.content.ClipboardManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -28,7 +27,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -47,8 +45,9 @@ fun NodeScreen(
     onFavorite: (String) -> Unit = {},
     onPin: (String) -> Unit = {},
     onDedupe: () -> Unit = {},
-    onPaste: (String) -> Unit = {},
     onStrategy: (String) -> Unit = {},
+    onAdd: () -> Unit = {},
+    onShare: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var query by remember { mutableStateOf("") }
@@ -56,7 +55,6 @@ fun NodeScreen(
     var hideTimedOut by rememberSaveable { mutableStateOf(false) }
     var groupBy by rememberSaveable { mutableStateOf(NodeCatalog.GROUP_REGION) }
     var collapsed by rememberSaveable { mutableStateOf(setOf<String>()) }
-    val context = LocalContext.current
     val shown = NodeCatalog.arrange(
         state.nodes.map {
             CatalogItem(it.id, it.name, it.endpoint, it.latencyMs, it.favorite, it.pinned, it.timedOut, it.subscription)
@@ -68,13 +66,14 @@ fun NodeScreen(
     val sections = NodeCatalog.sections(shown, groupBy)
     Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-            Text(tx("节点", "Nodes"), style = MaterialTheme.typography.headlineSmall)
+            Text(tx("节点", "Nodes"), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
             TonalButton(
                 text = if (state.testing) tx("测试中", "Testing") else tx("测试延迟", "Test latency"),
                 onClick = onTest,
                 enabled = state.nodes.isNotEmpty() && !state.testing,
                 fillMaxWidth = false,
             )
+            TextButton(onClick = onAdd) { Text("+") }
         }
         InputField(query, { query = it }, label = tx("搜索", "Search"), singleLine = true, leadingIcon = HangxianIcons.Search)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -97,15 +96,6 @@ fun NodeScreen(
                 Text(if (groupBy == NodeCatalog.GROUP_REGION) tx("按地区分组", "Group by region") else tx("按订阅分组", "Group by subscription"))
             }
             TextButton(onClick = onDedupe, enabled = state.nodes.isNotEmpty()) { Text(tx("去重", "Remove duplicates")) }
-            TextButton(onClick = {
-                // 只有点了才读剪贴板。
-                val clipboard = context.getSystemService(ClipboardManager::class.java)
-                val text = clipboard.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
-                if (text.isNotBlank()) {
-                    onPaste(text)
-                    ClipboardHygiene.clear(clipboard)
-                }
-            }) { Text(tx("从剪贴板导入", "Paste")) }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             TextButton(onClick = { onStrategy(PolicyGroup.URLTEST) }, enabled = state.nodes.isNotEmpty()) {
@@ -161,6 +151,7 @@ fun NodeScreen(
                                         onEdit = { onEdit(node.id) },
                                         onFavorite = { onFavorite(node.id) },
                                         onPin = { onPin(node.id) },
+                                        onShare = { onShare(node.id) },
                                     )
                                 }
                             }
@@ -213,6 +204,7 @@ private fun NodeLine(
     onEdit: () -> Unit,
     onFavorite: () -> Unit,
     onPin: () -> Unit,
+    onShare: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -251,6 +243,9 @@ private fun NodeLine(
             }
             TextButton(onClick = onEdit, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
                 Text(tx("编辑", "Edit"))
+            }
+            TextButton(onClick = onShare, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                Text(tx("分享二维码", "Share QR"))
             }
         }
     }

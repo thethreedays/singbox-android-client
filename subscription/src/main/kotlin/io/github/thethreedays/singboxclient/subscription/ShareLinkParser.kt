@@ -83,6 +83,8 @@ internal object ShareLinkParser {
             realityShortId = query["sid"],
             clientFingerprint = query["fp"],
             hopPorts = query["mport"] ?: query["hop"],
+            obfs = query["obfs"],
+            obfsPassword = query["obfs-password"] ?: query["obfs_password"],
         )
     }
 

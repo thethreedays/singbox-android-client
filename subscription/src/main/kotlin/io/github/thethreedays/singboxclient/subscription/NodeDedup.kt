@@ -25,6 +25,8 @@ object NodeDedup {
         node.localAddress.orEmpty(),
         node.hopPorts.orEmpty(),
         node.alterId.toString(),
+        node.obfs.orEmpty(),
+        node.obfsPassword.orEmpty(),
     ).joinToString("\u001f")
 
     /** 去掉重复节点，并把选中、收藏、置顶、链路和策略组里的旧 id 改到留下的那个。 */

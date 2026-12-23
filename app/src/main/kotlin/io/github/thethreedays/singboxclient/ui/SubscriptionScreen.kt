@@ -18,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -29,6 +30,7 @@ import io.github.thethreedays.singboxclient.session.SubscriptionRow
 fun SubscriptionScreen(
     state: SessionUiState,
     session: SessionController,
+    onAdd: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var url by rememberSaveable { mutableStateOf("") }
@@ -50,6 +52,7 @@ fun SubscriptionScreen(
         onRefresh = session::refresh,
         onDelete = session::delete,
         onFetchMode = session::setSubscriptionFetchMode,
+        onAdd = onAdd,
         modifier = modifier,
     )
 }
@@ -66,9 +69,13 @@ internal fun SubscriptionPage(
     onDelete: (String) -> Unit,
     modifier: Modifier = Modifier,
     onFetchMode: (String, String) -> Unit = { _, _ -> },
+    onAdd: () -> Unit = {},
 ) {
     Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(tx("订阅", "Subscriptions"), style = MaterialTheme.typography.headlineSmall)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(tx("订阅", "Subscriptions"), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+            TextButton(onClick = onAdd) { Text("+") }
+        }
         InputField(
             value = url,
             onValueChange = onUrlChange,

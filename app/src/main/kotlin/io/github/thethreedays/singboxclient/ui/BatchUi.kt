@@ -57,6 +57,8 @@ import io.github.thethreedays.singboxclient.subscription.NodeDraft
 import io.github.thethreedays.singboxclient.subscription.PolicyGroup
 import io.github.thethreedays.singboxclient.subscription.Protocols
 import io.github.thethreedays.singboxclient.subscription.QrCodec
+import io.github.thethreedays.singboxclient.subscription.ShareLinkEncoder
+import androidx.compose.material3.Surface
 import java.util.UUID
 import java.util.concurrent.Executors
 
@@ -286,36 +288,77 @@ private fun field(value: String, label: String, onChange: (String) -> Unit) {
 
 @Composable
 fun QrShare(session: SessionController, nodeId: String, modifier: Modifier, onBack: () -> Unit) {
-    var show by remember { mutableStateOf(false) }
-    val link = remember(nodeId) { session.shareLink(nodeId) }
-    Column(modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val state by session.state.collectAsStateWithLifecycle()
+    val node = state.nodes.firstOrNull { it.id == nodeId }
+    var hideName by remember { mutableStateOf(false) }
+    var confirmed by remember { mutableStateOf(false) }
+    val blocked = session.shareBlockReason(nodeId)
+    val link = if (confirmed && blocked == null) session.shareLink(nodeId, hideName) else null
+    val context = LocalContext.current
+    // 二维码页始终禁止截屏。离开后再按设置决定是否恢复。
+    ProtectWindow(true)
+    Column(
+        modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         BackButton(onBack)
         Text(tx("分享节点", "Share node"), style = MaterialTheme.typography.headlineSmall)
-        if (link == null) {
+        if (blocked != null) {
+            SupportText(phrase(blocked))
+        } else if (!confirmed) {
+            SupportText(tx("确认之前不会画出二维码。", "The QR is not drawn until you confirm."))
+        } else if (link == null) {
             SupportText(tx("这个协议没有分享链接。", "This protocol has no share link."))
-        } else if (!show) {
-            PrimaryButton(tx("显示二维码", "Show QR")) { show = true }
-        }
-    }
-    if (show && link != null) {
-        AlertDialog(
-            onDismissRequest = { show = false },
-            title = { Text(tx("二维码里有密钥", "The QR contains the secret")) },
-            text = { Text(tx("任何扫到它的人都能使用这个节点。不要截图发到聊天软件。", "Anyone who scans it can use the node. Do not post a screenshot.")) },
-            confirmButton = {
-                Button(onClick = { show = false }) { Text(tx("我知道了", "Understood")) }
-            },
-        )
-        val grid = remember(link) { QrCodec.encode(link) }
-        Canvas(Modifier.padding(16.dp).size(240.dp)) {
-            val cell = size.minDimension / grid.size
-            for (y in 0 until grid.size) {
-                for (x in 0 until grid.size) {
-                    if (!grid.dark[y * grid.size + x]) continue
-                    drawRect(Color.Black, Offset(x * cell, y * cell), Size(cell, cell))
+        } else {
+            Text(
+                if (hideName) ShareLinkEncoder.HIDDEN_NAME else (node?.name ?: ShareLinkEncoder.HIDDEN_NAME),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            node?.protocol?.let { protocol ->
+                Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.primaryContainer) {
+                    Text(protocol, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
                 }
             }
+            val grid = remember(link) { QrCodec.encode(link) }
+            Canvas(Modifier.size(240.dp)) {
+                val cell = size.minDimension / grid.size
+                for (y in 0 until grid.size) {
+                    for (x in 0 until grid.size) {
+                        if (!grid.dark[y * grid.size + x]) continue
+                        drawRect(Color.Black, Offset(x * cell, y * cell), Size(cell, cell))
+                    }
+                }
+            }
+            SupportText(tx("二维码里有服务器地址和密钥。不要截图发到聊天软件。", "The QR contains the server address and secret. Do not post a screenshot."))
+            PrimaryButton(tx("复制链接", "Copy link")) {
+                val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("node", link))
+            }
         }
+    }
+    if (!confirmed && blocked == null) {
+        AlertDialog(
+            onDismissRequest = onBack,
+            title = { Text(tx("二维码里有密钥", "The QR contains the secret")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(tx(
+                        "二维码包含服务器地址和凭据（UUID 或密码）。任何扫到它的人都能直接使用这个节点。分享付费机场节点可能触发设备数限制而被封禁。",
+                        "The QR contains the server address and credentials (UUID or password). Anyone who scans it can use the node. Sharing a paid airport node may trigger a device-limit ban.",
+                    ))
+                    SoftChip(
+                        if (hideName) tx("已隐藏节点名", "Name hidden") else tx("隐藏节点名", "Hide node name"),
+                        hideName,
+                    ) { hideName = !hideName }
+                }
+            },
+            confirmButton = {
+                Button(onClick = { confirmed = true }) { Text(tx("确认并显示", "Confirm and show")) }
+            },
+            dismissButton = {
+                TextButton(onClick = onBack) { Text(tx("取消", "Cancel")) }
+            },
+        )
     }
 }
 

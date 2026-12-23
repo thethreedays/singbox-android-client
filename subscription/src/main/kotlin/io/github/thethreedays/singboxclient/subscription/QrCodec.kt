@@ -3,10 +3,12 @@ package io.github.thethreedays.singboxclient.subscription
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
+import com.google.zxing.EncodeHintType
 import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import com.google.zxing.qrcode.QRCodeWriter
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 
 /**
  * 二维码只在本机编解码，不把图像发给任何服务。ZXing 的 core 不依赖 Google Play。
@@ -16,7 +18,12 @@ object QrCodec {
     data class Grid(val size: Int, val dark: BooleanArray)
 
     fun encode(text: String): Grid {
-        val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0)
+        val hints = mapOf(
+            EncodeHintType.ERROR_CORRECTION to ErrorCorrectionLevel.M,
+            EncodeHintType.CHARACTER_SET to "UTF-8",
+            EncodeHintType.MARGIN to 1,
+        )
+        val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0, hints)
         val dark = BooleanArray(matrix.width * matrix.height)
         for (y in 0 until matrix.height) {
             for (x in 0 until matrix.width) {

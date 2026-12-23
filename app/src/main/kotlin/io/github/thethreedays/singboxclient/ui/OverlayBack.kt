@@ -11,6 +11,9 @@ internal object OverlayBack {
         return showSettings to editingNode
     }
 
+    /** 节点、订阅和首页打开的覆盖层关掉后，回到打开它的那一页。 */
+    fun closeTabOverlay(overlay: String?): String? = if (overlay.isNullOrBlank()) overlay else null
+
     /** 设置里的子页先回到设置首页，再按一次才关掉设置。 */
     fun closeSettings(page: String): String? = when (page) {
         "settings" -> null

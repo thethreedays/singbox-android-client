@@ -52,6 +52,7 @@ import io.github.thethreedays.singboxclient.tunnel.TunnelRuntime
 import io.github.thethreedays.singboxclient.tunnel.TunnelVpnService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -85,7 +86,13 @@ class SessionController(
     private val panelRepository: PanelRepository,
     private val panelHttp: PanelHttp,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    // 界面点出来的协程如果漏了异常，不能把进程打死。取消仍按原样结束。
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, error ->
+            if (error is CancellationException) return@CoroutineExceptionHandler
+            message(GuardedCall.warning("后台操作", error))
+        },
+    )
     private val configCache = ConfigCache()
     private var book = ProfileBook()
     private val snapshot: ProfileSnapshot get() = book.active
@@ -302,7 +309,14 @@ class SessionController(
                 withContext(Dispatchers.IO) {
                     store.write(BlobNames.ACTIVE_CONFIG, config.toByteArray(Charsets.UTF_8))
                 }
-                val prepare = VpnService.prepare(appContext)
+                val prepare = try {
+                    VpnService.prepare(appContext)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Throwable) {
+                    message(GuardedCall.warning("VPN 授权", error))
+                    return@launch
+                }
                 if (prepare != null) {
                     vpnRequests.emit(prepare)
                 } else {
@@ -471,6 +485,7 @@ class SessionController(
         scope.launch {
             states.update { it.copy(diagnosing = true) }
             try {
+                diagnosticFaultForTest?.let { throw it }
                 refreshSecurity()
                 val node = diagnosticNode()
                 val resolved = ArrayList<String>()
@@ -509,24 +524,37 @@ class SessionController(
                         leakError = safeMessage(error)
                     }
                 }
-                val steps = ConnectionDiagnostics.evaluate(
-                    DiagInput(
-                        vpnGranted = VpnService.prepare(appContext) == null,
-                        alwaysOn = lockdownState.alwaysOn,
-                        blockWithoutVpn = lockdownState.blockWithoutVpn,
-                        status = TunnelRuntime.state.value.status,
-                        libboxLinked = TunnelRuntime.host?.capabilities?.libboxLinked == true,
-                        nodeName = node?.name,
-                        nodeServer = node?.server,
-                        resolved = resolved,
-                        resolveError = resolveError,
-                        latencyMs = latency,
-                        latencyError = latencyError,
-                        leak = leak,
-                        leakError = leakError,
-                    ),
-                )
+                val steps = try {
+                    ConnectionDiagnostics.evaluate(
+                        DiagInput(
+                            vpnGranted = GuardedCall.orElse(false) { VpnService.prepare(appContext) == null },
+                            alwaysOn = lockdownState.alwaysOn,
+                            blockWithoutVpn = lockdownState.blockWithoutVpn,
+                            status = TunnelRuntime.state.value.status,
+                            libboxLinked = TunnelRuntime.host?.capabilities?.libboxLinked == true,
+                            nodeName = node?.name,
+                            nodeServer = node?.server,
+                            resolved = resolved,
+                            resolveError = resolveError,
+                            latencyMs = latency,
+                            latencyError = latencyError,
+                            leak = leak,
+                            leakError = leakError,
+                        ),
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Throwable) {
+                    listOf(DiagStep("guard", "连接诊断", DiagLevel.Warn, GuardedCall.warning("连接诊断", error)))
+                }
                 states.update { it.copy(diagnostics = steps) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                states.update {
+                    it.copy(diagnostics = listOf(DiagStep("guard", "连接诊断", DiagLevel.Warn, GuardedCall.warning("连接诊断", error))))
+                }
+                message(GuardedCall.warning("连接诊断", error))
             } finally {
                 states.update { it.copy(diagnosing = false) }
             }
@@ -606,21 +634,43 @@ class SessionController(
         }
     }
 
+    @Volatile
+    internal var securityFaultForTest: Throwable? = null
+
+    @Volatile
+    internal var diagnosticFaultForTest: Throwable? = null
+
     fun refreshSecurity() {
-        val resolver = appContext.contentResolver
-        val alwaysOn = android.provider.Settings.Secure.getString(resolver, "always_on_vpn_app")
-        val lockdown = android.provider.Settings.Secure.getString(resolver, "always_on_vpn_lockdown")
-        lockdownState = io.github.thethreedays.singboxclient.core.VpnLockdown.assess(alwaysOn, lockdown, appContext.packageName)
-        captivePortal = portalPresent()
-        integrityWarnings = io.github.thethreedays.singboxclient.core.Integrity.warnings(collectIntegrity()).map { it.detail }
-        publish()
+        try {
+            securityFaultForTest?.let { throw it }
+            val resolver = appContext.contentResolver
+            // Android 16 上读 always-on 设置可能抛 SecurityException。读不到就当没打开，页面仍能进来。
+            val alwaysOn = GuardedCall.orElse(null) {
+                android.provider.Settings.Secure.getString(resolver, "always_on_vpn_app")
+            }
+            val lockdown = GuardedCall.orElse(null) {
+                android.provider.Settings.Secure.getString(resolver, "always_on_vpn_lockdown")
+            }
+            lockdownState = io.github.thethreedays.singboxclient.core.VpnLockdown.assess(alwaysOn, lockdown, appContext.packageName)
+            captivePortal = portalPresent()
+            integrityWarnings = io.github.thethreedays.singboxclient.core.Integrity.warnings(collectIntegrity()).map { it.detail }
+            publish()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            integrityWarnings = listOf(GuardedCall.warning("安全检查", error))
+            publish()
+            message(GuardedCall.warning("安全检查", error))
+        }
     }
 
     fun openPortal() {
         val manager = appContext.getSystemService(android.net.ConnectivityManager::class.java) ?: return
-        val network = manager.allNetworks.firstOrNull { candidate ->
-            val caps = manager.getNetworkCapabilities(candidate) ?: return@firstOrNull false
-            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
+        val network = GuardedCall.orElse(null) {
+            manager.allNetworks.firstOrNull { candidate ->
+                val caps = manager.getNetworkCapabilities(candidate) ?: return@firstOrNull false
+                caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
+            }
         }
         if (network == null) {
             message("没有发现需要登录的网络")
@@ -813,7 +863,19 @@ class SessionController(
         )
     }
 
-    fun shareLink(id: String): String? = snapshot.nodes.firstOrNull { it.id == id }?.let(ShareLinkEncoder::encode)
+    fun shareLink(id: String, hideName: Boolean = false): String? {
+        if (snapshot.useRawConfig) return null
+        if (snapshot.chain.isNotEmpty()) return null
+        val node = snapshot.nodes.firstOrNull { it.id == id } ?: return null
+        return ShareLinkEncoder.encode(node, hideName)
+    }
+
+    fun shareBlockReason(id: String): String? {
+        if (snapshot.useRawConfig) return "原始自定义 JSON 不能生成二维码"
+        if (snapshot.chain.isNotEmpty()) return "代理链不能生成单个节点的二维码"
+        val node = snapshot.nodes.firstOrNull { it.id == id } ?: return "找不到这个节点"
+        return ShareLinkEncoder.blockedReason(node)
+    }
 
     fun exportBackup(password: CharArray): ByteArray {
         val plain = io.github.thethreedays.singboxclient.subscription.ProfileCodec.encode(book).toByteArray()
@@ -1830,23 +1892,28 @@ class SessionController(
 
     private fun portalPresent(): Boolean {
         val manager = appContext.getSystemService(android.net.ConnectivityManager::class.java) ?: return false
-        return manager.allNetworks.any { network ->
-            val caps = manager.getNetworkCapabilities(network) ?: return@any false
-            io.github.thethreedays.singboxclient.core.CaptivePortal.affected(
-                buildSet {
-                    if (caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)) add("CAPTIVE_PORTAL")
-                },
-            )
+        // allNetworks 已弃用，部分系统还会因权限直接抛错。失败时当作没有门户。
+        return GuardedCall.orElse(false) {
+            manager.allNetworks.any { network ->
+                val caps = manager.getNetworkCapabilities(network) ?: return@any false
+                io.github.thethreedays.singboxclient.core.CaptivePortal.affected(
+                    buildSet {
+                        if (caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)) add("CAPTIVE_PORTAL")
+                    },
+                )
+            }
         }
     }
 
     private fun collectIntegrity(): io.github.thethreedays.singboxclient.core.IntegrityEvidence {
-        val actual = runCatching { signingSha256() }.getOrDefault("")
-        val maps = runCatching { java.io.File("/proc/self/maps").readText() }.getOrDefault("")
-        val su = listOf("/system/bin/su", "/system/xbin/su", "/sbin/su").filter { java.io.File(it).exists() }
-        val packages = runCatching {
+        val actual = GuardedCall.orElse("") { signingSha256() }
+        val maps = GuardedCall.orElse("") { java.io.File("/proc/self/maps").readText() }
+        val su = GuardedCall.orElse(emptyList()) {
+            listOf("/system/bin/su", "/system/xbin/su", "/sbin/su").filter { java.io.File(it).exists() }
+        }
+        val packages = GuardedCall.orElse(emptyList()) {
             appContext.packageManager.getInstalledPackages(0).map { it.packageName }
-        }.getOrDefault(emptyList())
+        }
         return io.github.thethreedays.singboxclient.core.IntegrityEvidence(
             expectedCertSha256 = io.github.thethreedays.singboxclient.BuildConfig.SIGNING_SHA256,
             actualCertSha256 = actual,

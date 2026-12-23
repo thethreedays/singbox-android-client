@@ -44,7 +44,7 @@ fun SettingsScreen(
     onAddTile: () -> Unit,
     tileHint: Boolean,
     onOpenAdvanced: () -> Unit,
-    onOpenDiagnostics: () -> Unit,
+    onOpenDiagnostics: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -165,9 +165,6 @@ fun SettingsScreen(
 
         SectionLabel(tx("高级设置", "Advanced settings"))
         MenuGroup(listOf(tx("路由、DNS、TLS 与核心", "Routing, DNS, TLS and core") to onOpenAdvanced))
-
-        SectionLabel(tx("诊断与支持", "Diagnostics & support"))
-        MenuGroup(listOf(tx("连接诊断", "Connection diagnostics") to onOpenDiagnostics))
     }
 }
 
@@ -184,9 +181,9 @@ fun AdvancedSettingsScreen(
     onUserAgent: (String) -> Unit,
     onUrlTestUrl: (String) -> Unit,
     onDnsUpstream: (String) -> Unit,
-    onOpenRules: () -> Unit,
-    onOpenSecurity: () -> Unit,
-    onOpenChain: () -> Unit,
+    onOpenRules: () -> Unit = {},
+    onOpenSecurity: () -> Unit = {},
+    onOpenChain: () -> Unit = {},
     onOpenPerformance: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -328,9 +325,6 @@ fun AdvancedSettingsScreen(
         )
         MenuGroup(
             listOf(
-                tx("规则集", "Rule sets") to onOpenRules,
-                tx("TLS 规避与防泄漏", "TLS evasion & leak protection") to onOpenSecurity,
-                tx("链式代理", "Chain") to onOpenChain,
                 tx("核心调优", "Core tuning") to onOpenPerformance,
             ),
         )

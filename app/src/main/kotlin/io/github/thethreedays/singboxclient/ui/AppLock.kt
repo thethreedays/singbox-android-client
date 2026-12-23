@@ -62,16 +62,26 @@ fun SecretGate(
     }
 }
 
+private var secureHolds = 0
+
 @Composable
 fun ProtectWindow(secret: Boolean) {
     val activity = LocalContext.current as? FragmentActivity ?: return
     DisposableEffect(secret) {
         val window = activity.window
-        if (secret) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        if (Build.VERSION.SDK_INT >= 33) activity.setRecentsScreenshotEnabled(!secret)
+        if (secret) {
+            // 分享页会再要一次 FLAG_SECURE。计数归零前不能清掉，否则设置里的防截屏会被分享页关掉。
+            secureHolds += 1
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            if (Build.VERSION.SDK_INT >= 33) activity.setRecentsScreenshotEnabled(false)
+        }
         onDispose {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            if (Build.VERSION.SDK_INT >= 33) activity.setRecentsScreenshotEnabled(true)
+            if (!secret) return@onDispose
+            secureHolds = (secureHolds - 1).coerceAtLeast(0)
+            if (secureHolds == 0) {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                if (Build.VERSION.SDK_INT >= 33) activity.setRecentsScreenshotEnabled(true)
+            }
         }
     }
 }

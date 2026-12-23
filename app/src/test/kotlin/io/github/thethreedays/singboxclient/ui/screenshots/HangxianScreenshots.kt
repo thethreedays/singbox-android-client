@@ -128,16 +128,12 @@ class HangxianScreenshots {
         TabFrame(4) {
             MoreMenu(
                 groups = listOf(
-                    "记录" to listOf("日志" to {}, "规则集" to {}),
-                    "检查" to listOf("机场面板" to {}, "安全" to {}, "性能" to {}, "日常" to {}, "泄漏自检" to {}),
-                    "配置" to listOf(
-                        "链式代理" to {}, "策略组" to {}, "多配置" to {},
-                        "手动添加节点" to {}, "扫描二维码" to {}, "加密备份" to {},
-                    ),
+                    "记录" to listOf("日志" to {}),
+                    "安全与连接诊断" to listOf("安全" to {}, "连接诊断" to {}, "泄漏自检" to {}),
+                    "规则与代理" to listOf("规则集" to {}, "链式代理" to {}, "策略组" to {}, "多配置" to {}),
+                    "工具" to listOf("机场面板" to {}, "日常" to {}, "加密备份" to {}),
                 ),
                 settings = "设置" to {},
-                shareNames = emptyList(),
-                onShare = {},
                 modifier = it,
             )
         }

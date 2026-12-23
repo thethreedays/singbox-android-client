@@ -29,6 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -51,6 +52,7 @@ fun HomeScreen(
     onDisconnect: () -> Unit,
     onSelect: (String) -> Unit = {},
     onGlobalMode: (Boolean) -> Unit = {},
+    onShare: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val connected = state.status == EngineStatus.Started || state.status == EngineStatus.Starting
@@ -65,6 +67,7 @@ fun HomeScreen(
         state.autoSelect -> state.nodes.firstOrNull { it.name == state.recommendedName }?.region
         else -> selected?.region
     }.orEmpty()
+    val share = HomeShare.target(state)
     val action = if (connected) tx("断开", "Disconnect") else tx("连接", "Connect")
     val caption = state.statusDetail ?: if (connected) {
         current
@@ -118,11 +121,18 @@ fun HomeScreen(
                         )
                         Text(current, style = MaterialTheme.typography.titleMedium)
                     }
-                    Icon(
-                        HangxianIcons.Chevron,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
+                    TextButton(
+                        onClick = { share.nodeId?.let(onShare) },
+                        enabled = share.nodeId != null,
+                    ) { Text(tx("分享", "Share")) }
+                }
+                val shareNote = share.blocked ?: share.caption
+                if (shareNote != null) {
+                    Text(
+                        phrase(shareNote),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

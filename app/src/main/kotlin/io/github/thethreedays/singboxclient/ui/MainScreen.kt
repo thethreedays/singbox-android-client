@@ -1,5 +1,8 @@
 package io.github.thethreedays.singboxclient.ui
 
+import android.content.ClipboardManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -37,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.thethreedays.singboxclient.session.SessionController
+import io.github.thethreedays.singboxclient.subscription.readLimited
 
 private enum class Tab(val label: String) {
     Home("首页"),
@@ -53,9 +57,24 @@ fun MainScreen(session: SessionController) {
     var settingsPage by rememberSaveable { mutableStateOf<String?>(null) }
     var tileHint by rememberSaveable { mutableStateOf(false) }
     var editingNode by rememberSaveable { mutableStateOf<String?>(null) }
+    var shareNode by rememberSaveable { mutableStateOf<String?>(null) }
+    var scanning by rememberSaveable { mutableStateOf(false) }
+    var adding by rememberSaveable { mutableStateOf(false) }
+    var linking by rememberSaveable { mutableStateOf(false) }
+    var linkText by rememberSaveable { mutableStateOf("") }
     val showSettings = settingsPage != null
+    val overlayOpen = editingNode != null || shareNode != null || scanning || adding || linking
     val tab = Tab.entries[tabIndex]
     val context = androidx.compose.ui.platform.LocalContext.current
+    val importFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val text = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                readLimited(stream).toString(Charsets.UTF_8)
+            }
+        }.getOrNull()
+        if (!text.isNullOrBlank()) session.importClipboard(text)
+    }
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(state.message) {
         val message = state.message ?: return@LaunchedEffect
@@ -73,11 +92,14 @@ fun MainScreen(session: SessionController) {
         OnboardingScreen(session)
         return@AppLock
     }
-    BackHandler(enabled = showSettings || editingNode != null) {
-        if (editingNode != null) {
-            editingNode = null
-        } else {
-            settingsPage = OverlayBack.closeSettings(settingsPage ?: "settings")
+    BackHandler(enabled = showSettings || overlayOpen) {
+        when {
+            scanning -> scanning = false
+            shareNode != null -> shareNode = OverlayBack.closeTabOverlay(shareNode)
+            editingNode != null -> editingNode = OverlayBack.closeTabOverlay(editingNode)
+            linking -> linking = false
+            adding -> adding = false
+            else -> settingsPage = OverlayBack.closeSettings(settingsPage ?: "settings")
         }
     }
     BoxWithConstraints {
@@ -93,7 +115,14 @@ fun MainScreen(session: SessionController) {
         if (wide) TabRail(tabIndex) { tabIndex = it }
         val modifier = Modifier.weight(1f)
         when {
-            editingNode != null -> NodeEditor(session, editingNode, modifier) { editingNode = null }
+            scanning -> QrScan(
+                onText = { text ->
+                    session.importClipboard(text)
+                    scanning = false
+                },
+            ) { scanning = false }
+            shareNode != null -> QrShare(session, shareNode!!, modifier) { shareNode = null }
+            editingNode != null -> NodeEditor(session, editingNode?.takeIf { it != "new" }, modifier) { editingNode = null }
             settingsPage == "advanced" -> AdvancedSettingsScreen(
                 state = state,
                 onFakeIp = session::setFakeIp,
@@ -106,9 +135,6 @@ fun MainScreen(session: SessionController) {
                 onUserAgent = session::setSubscriptionUserAgent,
                 onUrlTestUrl = session::setUrlTestUrl,
                 onDnsUpstream = session::setDnsUpstream,
-                onOpenRules = { settingsPage = "rules" },
-                onOpenSecurity = { settingsPage = "security" },
-                onOpenChain = { settingsPage = "chain" },
                 onOpenPerformance = { settingsPage = "speed" },
                 onBack = { settingsPage = "settings" },
                 modifier = modifier,
@@ -133,13 +159,20 @@ fun MainScreen(session: SessionController) {
                 },
                 tileHint = tileHint,
                 onOpenAdvanced = { settingsPage = "advanced" },
-                onOpenDiagnostics = { settingsPage = "diagnostics" },
                 onBack = { settingsPage = null },
                 modifier = modifier,
             )
-            tab == Tab.Home -> HomeScreen(state, session::connect, session::disconnect, session::select, session::setGlobalMode, modifier)
+            tab == Tab.Home -> HomeScreen(
+                state,
+                session::connect,
+                session::disconnect,
+                session::select,
+                session::setGlobalMode,
+                onShare = { shareNode = it },
+                modifier = modifier,
+            )
             tab == Tab.Subscriptions -> SecretGate(state.appLock) {
-                SubscriptionScreen(state, session, modifier)
+                SubscriptionScreen(state, session, onAdd = { adding = true }, modifier = modifier)
             }
             tab == Tab.Nodes -> NodeScreen(
                 state,
@@ -149,8 +182,9 @@ fun MainScreen(session: SessionController) {
                 onFavorite = session::toggleFavorite,
                 onPin = session::togglePin,
                 onDedupe = session::dedupeNodes,
-                onPaste = session::importClipboard,
                 onStrategy = session::activateStrategy,
+                onAdd = { adding = true },
+                onShare = { shareNode = it },
                 modifier = modifier,
             )
             tab == Tab.Traffic -> TrafficScreen(session, state, modifier)
@@ -158,12 +192,44 @@ fun MainScreen(session: SessionController) {
                 state,
                 session,
                 onOpenSettings = { settingsPage = "settings" },
-                onOpenDiagnostics = { settingsPage = "diagnostics" },
                 modifier = modifier,
             )
         }
         }
     }
+    }
+    if (adding) {
+        AddMenu(
+            onScan = { adding = false; scanning = true },
+            onPaste = {
+                adding = false
+                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                val text = clipboard.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+                if (text.isNotBlank()) {
+                    session.importClipboard(text)
+                    ClipboardHygiene.clear(clipboard)
+                }
+            },
+            onLink = { adding = false; linking = true },
+            onFile = {
+                adding = false
+                importFile.launch(arrayOf("text/*", "application/json", "application/octet-stream", "*/*"))
+            },
+            onManual = { adding = false; editingNode = "new" },
+            onDismiss = { adding = false },
+        )
+    }
+    if (linking) {
+        LinkImportDialog(
+            value = linkText,
+            onValueChange = { linkText = it },
+            onImport = {
+                session.importClipboard(linkText)
+                linkText = ""
+                linking = false
+            },
+            onDismiss = { linking = false },
+        )
     }
     }
 }

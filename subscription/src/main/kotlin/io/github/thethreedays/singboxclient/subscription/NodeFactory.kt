@@ -35,6 +35,8 @@ internal class NodeFactory(
         preSharedKey: String? = null,
         hopPorts: String? = null,
         alterId: Int = 0,
+        obfs: String? = null,
+        obfsPassword: String? = null,
     ): ProxyNode? {
         if (protocol !in Protocols.PROXY) return null
         // 1.14 没有 xhttp。放进节点列表只会在连接时失败，导入时就拒绝。
@@ -44,7 +46,20 @@ internal class NodeFactory(
         if (secret.isBlank()) return null
         val safeAlterId = alterId.coerceAtLeast(0)
         // 新字段为空时不参与哈希，这样旧节点的 id 不变，延迟记录还能对上。
-        val extra = listOf(realityPublicKey, realityShortId, clientFingerprint, localAddress, peerPublicKey, preSharedKey, hopPorts)
+        val extra = buildList {
+            add(realityPublicKey)
+            add(realityShortId)
+            add(clientFingerprint)
+            add(localAddress)
+            add(peerPublicKey)
+            add(preSharedKey)
+            add(hopPorts)
+            // 混淆为空时不进哈希，旧节点的 id 和延迟记录保持不变。
+            if (!obfs.isNullOrBlank() || !obfsPassword.isNullOrBlank()) {
+                add(obfs)
+                add(obfsPassword)
+            }
+        }
         val id = if (extra.all { it.isNullOrBlank() } && safeAlterId == 0) {
             fingerprint(protocol, normalizedServer, port, secret, method, network, path, host, sni, alpn, flow, congestion, tls)
         } else if (safeAlterId == 0) {
@@ -78,6 +93,8 @@ internal class NodeFactory(
             preSharedKey = preSharedKey.blankToNull(),
             hopPorts = HopPorts.normalize(hopPorts),
             alterId = safeAlterId,
+            obfs = obfs.blankToNull(),
+            obfsPassword = obfsPassword.blankToNull(),
         )
     }
 

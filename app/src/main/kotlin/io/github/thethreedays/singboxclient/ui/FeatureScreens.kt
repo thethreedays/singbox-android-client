@@ -57,12 +57,9 @@ fun MoreScreen(
     state: SessionUiState,
     session: SessionController,
     onOpenSettings: () -> Unit,
-    onOpenDiagnostics: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var page by remember { mutableStateOf("menu") }
-    var editing by remember { mutableStateOf<String?>(null) }
-    var shareId by remember { mutableStateOf<String?>(null) }
     BackHandler(enabled = page != "menu") { page = OverlayBack.closeMore(page) }
     when (page) {
         "logs" -> LogScreen(session, state.appLock, Modifier.fillMaxSize().then(modifier)) { page = "menu" }
@@ -73,48 +70,33 @@ fun MoreScreen(
         "groups" -> GroupScreen(state, session, modifier) { page = "menu" }
         "profiles" -> ProfileScreen(state, session, modifier) { page = "menu" }
         "backup" -> BackupScreen(session, modifier) { page = "menu" }
-        "editor" -> NodeEditor(session, editing, modifier) { page = "menu" }
-        "share" -> shareId?.let { QrShare(session, it, modifier) { page = "menu" } }
         "security" -> SecurityScreen(session, state, modifier) { page = "menu" }
-        "speed" -> PerformanceScreen(session, state, modifier) { page = "menu" }
+        "diagnostics" -> DiagnosticsScreen(state, session, onBack = { page = "menu" }, modifier = modifier)
         "daily" -> DailyScreen(session, state, modifier) { page = "menu" }
-        "scan" -> QrScan(
-            onText = { text ->
-                session.importText(text)
-                page = "menu"
-            },
-        ) { page = "menu" }
         else -> {
-            val shareable = state.nodes.take(8)
             MoreMenu(
                 groups = listOf(
                     tx("记录", "Records") to listOf(
                         tx("日志", "Logs") to { page = "logs" },
-                        tx("规则集", "Rule sets") to { page = "rules" },
                     ),
-                    tx("检查", "Checks") to listOf(
-                        tx("机场面板", "Panel") to { page = "panel" },
+                    tx("安全与连接诊断", "Security & diagnostics") to listOf(
                         tx("安全", "Security") to { page = "security" },
-                        tx("性能", "Performance") to { page = "speed" },
-                        tx("日常", "Daily") to { page = "daily" },
+                        tx("连接诊断", "Connection diagnostics") to { page = "diagnostics" },
                         tx("泄漏自检", "Leak check") to { page = "leak" },
-                        tx("连接诊断", "Connection diagnostics") to onOpenDiagnostics,
                     ),
-                    tx("配置", "Setup") to listOf(
+                    tx("规则与代理", "Rules & proxies") to listOf(
+                        tx("规则集", "Rule sets") to { page = "rules" },
                         tx("链式代理", "Chain") to { page = "chain" },
                         tx("策略组", "Groups") to { page = "groups" },
                         tx("多配置", "Profiles") to { page = "profiles" },
-                        tx("手动添加节点", "Add node") to { editing = null; page = "editor" },
-                        tx("扫描二维码", "Scan QR") to { page = "scan" },
+                    ),
+                    tx("工具", "Tools") to listOf(
+                        tx("机场面板", "Panel") to { page = "panel" },
+                        tx("日常", "Daily") to { page = "daily" },
                         tx("加密备份", "Encrypted backup") to { page = "backup" },
                     ),
                 ),
                 settings = tx("设置", "Settings") to onOpenSettings,
-                shareNames = shareable.map { tx("分享 ${it.name}", "Share ${it.name}") },
-                onShare = { index ->
-                    shareId = shareable[index].id
-                    page = "share"
-                },
                 modifier = modifier,
             )
         }
@@ -125,8 +107,6 @@ fun MoreScreen(
 internal fun MoreMenu(
     groups: List<Pair<String, List<Pair<String, () -> Unit>>>>,
     settings: Pair<String, () -> Unit>,
-    shareNames: List<String>,
-    onShare: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -140,10 +120,6 @@ internal fun MoreMenu(
         }
         SectionLabel(tx("应用", "App"))
         MenuGroup(listOf(settings))
-        if (shareNames.isNotEmpty()) {
-            SectionLabel(tx("分享", "Share"))
-            MenuGroup(shareNames.mapIndexed { index, name -> name to { onShare(index) } })
-        }
     }
 }
 

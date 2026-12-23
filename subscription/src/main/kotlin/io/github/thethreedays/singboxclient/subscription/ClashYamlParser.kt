@@ -131,6 +131,8 @@ internal object ClashYamlParser {
             realityShortId = realityShortId,
             clientFingerprint = map["client-fingerprint"] ?: map["fingerprint"],
             alterId = map["alterId"]?.toIntOrNull() ?: map["alter-id"]?.toIntOrNull() ?: map["aid"]?.toIntOrNull() ?: 0,
+            obfs = map["obfs"],
+            obfsPassword = map["obfs-password"] ?: map["obfs_password"],
         )
     }
 }

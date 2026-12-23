@@ -481,6 +481,14 @@ object ConfigGenerator {
                 }
                 if (settings.hysteriaUpMbps > 0) put("up_mbps", settings.hysteriaUpMbps.coerceAtMost(10_000))
                 if (settings.hysteriaDownMbps > 0) put("down_mbps", settings.hysteriaDownMbps.coerceAtMost(10_000))
+                val obfs = node.obfs
+                if (!obfs.isNullOrBlank()) {
+                    // 混淆只在节点自己写明时带上。猜一个类型会让对端直接拒连。
+                    put("obfs", buildJsonObject {
+                        put("type", obfs)
+                        node.obfsPassword?.let { put("password", it) }
+                    })
+                }
             }
             Protocols.TUIC -> {
                 put("uuid", node.secret.substringBefore(':'))

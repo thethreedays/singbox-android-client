@@ -56,6 +56,10 @@ data class ProxyNode(
     val hopPorts: String? = null,
     /** 旧版 VMess 的 alterId。0 是现行默认，非 0 才写进节点身份。 */
     val alterId: Int = 0,
+    /** Hysteria2 混淆类型，例如 salamander。空表示节点没有混淆。 */
+    val obfs: String? = null,
+    /** Hysteria2 混淆密码。只跟节点走，不写进 toString。 */
+    val obfsPassword: String? = null,
 ) {
     /** 给 sing-box 用的出站标签。取哈希前缀，日志里出现标签时看不出密码。 */
     val tag: String get() = "n-" + id.take(16)

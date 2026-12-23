@@ -20,7 +20,11 @@ class OverlayBackTest {
     fun backClosesMoreSubpage() {
         assertEquals("menu", OverlayBack.closeMore("logs"))
         assertEquals("menu", OverlayBack.closeMore("editor"))
+        assertEquals("menu", OverlayBack.closeMore("diagnostics"))
+        assertEquals("menu", OverlayBack.closeMore("share"))
         assertEquals("menu", OverlayBack.closeMore("menu"))
+        assertEquals(null, OverlayBack.closeTabOverlay("node-1"))
+        assertEquals(null, OverlayBack.closeTabOverlay(null))
     }
 
     @Test

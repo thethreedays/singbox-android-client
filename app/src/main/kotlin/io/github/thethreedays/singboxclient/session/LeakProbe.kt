@@ -53,10 +53,14 @@ class LeakProbe(private val context: Context) {
 
     private fun vpnDns(): List<String> {
         val manager = context.getSystemService(ConnectivityManager::class.java) ?: return emptyList()
-        val network = manager.allNetworks.firstOrNull { candidate ->
-            manager.getNetworkCapabilities(candidate)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        val network = GuardedCall.orElse(null) {
+            manager.allNetworks.firstOrNull { candidate ->
+                manager.getNetworkCapabilities(candidate)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+            }
         } ?: return emptyList()
-        return manager.getLinkProperties(network)?.dnsServers?.map { it.hostAddress.orEmpty() }.orEmpty()
+        return GuardedCall.orElse(emptyList()) {
+            manager.getLinkProperties(network)?.dnsServers?.map { it.hostAddress.orEmpty() }.orEmpty()
+        }
     }
 
     private fun physicalIpv6(): List<String> {

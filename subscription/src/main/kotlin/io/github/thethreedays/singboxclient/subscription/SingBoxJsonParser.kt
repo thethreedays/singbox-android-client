@@ -56,6 +56,7 @@ internal object SingBoxJsonParser {
         val tls = obj["tls"] as? JsonObject
         val reality = tls?.get("reality") as? JsonObject
         val transport = obj["transport"] as? JsonObject
+        val obfs = obj["obfs"] as? JsonObject
         val secret = when (type) {
             Protocols.SHADOWSOCKS, Protocols.TROJAN, Protocols.HYSTERIA2 -> obj.string("password")
             Protocols.TUIC -> {
@@ -86,6 +87,8 @@ internal object SingBoxJsonParser {
             realityShortId = reality?.string("short_id"),
             clientFingerprint = (tls?.get("utls") as? JsonObject)?.string("fingerprint"),
             alterId = obj.int("alter_id") ?: 0,
+            obfs = obfs?.string("type") ?: obj.string("obfs"),
+            obfsPassword = obfs?.string("password") ?: obj.string("obfs-password"),
         )
     }
 
