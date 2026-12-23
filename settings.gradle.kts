@@ -23,6 +23,7 @@ include(
     ":storage",
     ":tunnel",
     ":core-stub",
+    ":desktop",
 )
 
 // libbox.aar 来自官方 sing-box 标签，不进版本库。没有 AAR 时不把适配模块编进来，

@@ -9,6 +9,12 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.security.MessageDigest
 
+/** Android 走 VpnService；Windows 走官方 sing-box 进程自己建的 TUN。安全字段相同，接口名不同。 */
+enum class ConfigPlatform {
+    ANDROID,
+    WINDOWS,
+}
+
 /**
  * 生成 sing-box 1.14 配置。
  *
@@ -33,6 +39,7 @@ object ConfigGenerator {
         rawConfig: String = "",
         useRawConfig: Boolean = false,
         activeGroupId: String? = null,
+        platform: ConfigPlatform = ConfigPlatform.ANDROID,
     ): String {
         val digest = MessageDigest.getInstance("SHA-256")
         fun add(value: String) {
@@ -91,6 +98,7 @@ object ConfigGenerator {
         }
         add(useRawConfig.toString())
         add(rawConfig)
+        add(platform.name)
         return digest.digest().toHex()
     }
 
@@ -108,6 +116,7 @@ object ConfigGenerator {
         rawConfig: String = "",
         useRawConfig: Boolean = false,
         activeGroupId: String? = null,
+        platform: ConfigPlatform = ConfigPlatform.ANDROID,
     ): String {
         if (useRawConfig) {
             // 关闭时根本不会进这里。打开后仍拒绝 insecure，其余字段按用户原文。
@@ -143,7 +152,7 @@ object ConfigGenerator {
             })
             put("dns", dns(settings, split, acceptedHosts))
             put("inbounds", buildJsonArray {
-                add(tunInbound())
+                add(tunInbound(platform))
                 if (settings.shareLan) add(lanInbound(settings.shareLanPort))
                 // 订阅走代理时，本机要有一个只听回环的 mixed。不绑 0.0.0.0，局域网基线不变。
                 else if (FetchPolicy.wantsLocalProxy(settings.subscriptionFetchMode)) add(loopbackInbound(settings.shareLanPort))
@@ -187,9 +196,13 @@ object ConfigGenerator {
         put("listen_port", safePort)
     }
 
-    private fun tunInbound(): JsonObject = buildJsonObject {
+    private fun tunInbound(platform: ConfigPlatform): JsonObject = buildJsonObject {
         put("type", "tun")
         put("tag", "tun-in")
+        if (platform == ConfigPlatform.WINDOWS) {
+            // Windows 上接口名要稳定，断开后系统路由才能对上同一块 WinTUN 网卡。
+            put("interface_name", "Hangxian")
+        }
         put("address", buildJsonArray {
             add("172.19.0.1/30")
             // 接口上必须有 IPv6 地址，系统才会安装 ::/0。只有 IPv4 时，IPv6 会从物理网卡漏出去。
@@ -198,7 +211,7 @@ object ConfigGenerator {
         // 较大的 TUN MTU 减少用户态读写次数。真正出网的包由核心按路径 MTU 分割。
         put("mtu", 9000)
         put("auto_route", true)
-        // 没被隧道接住的流量直接失败，而不是绕回物理网卡。
+        // 没被隧道接住的流量直接失败，而不是绕回物理网卡。Windows 上 strict_route 还会写防火墙规则。
         put("strict_route", true)
         // mixed：TCP 走系统栈（快），UDP 走 gVisor（兼容）。这是 Android 上官方客户端的同一选择。
         put("stack", "mixed")
