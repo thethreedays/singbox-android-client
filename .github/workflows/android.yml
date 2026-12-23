@@ -26,4 +26,5 @@ jobs:
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
       - name: Unit tests and debug APK
-        run: ./gradlew test assembleDebug --stacktrace
+        # Robolectric 第一次跑会去 Maven 拉 android-all。偶发 IOException 会让存储测试在断言前失败，所以失败后再跑一次。
+        run: ./gradlew test assembleDebug --stacktrace || ./gradlew test assembleDebug --stacktrace
