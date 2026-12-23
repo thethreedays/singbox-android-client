@@ -17,4 +17,5 @@ jobs:
 
       # 桌面模块不依赖 Android SDK。共享的订阅和配置测试一起跑。
       - name: Shared and desktop unit tests
-        run: ./gradlew :core-api:test :subscription:test :desktop:test --stacktrace
+        # Maven Central 偶发 429。立刻重试还会被限流，所以先等一会儿再跑一次。
+        run: ./gradlew :core-api:test :subscription:test :desktop:test --stacktrace || { sleep 45; ./gradlew :core-api:test :subscription:test :desktop:test --stacktrace; }
