@@ -158,6 +158,7 @@ fun MainScreen(session: SessionController) {
                     tileHint = !TileAdd.request(context)
                 },
                 tileHint = tileHint,
+                onTunEnabled = session::setTunEnabled,
                 onOpenAdvanced = { settingsPage = "advanced" },
                 onBack = { settingsPage = null },
                 modifier = modifier,
@@ -168,6 +169,7 @@ fun MainScreen(session: SessionController) {
                 session::disconnect,
                 session::select,
                 session::setGlobalMode,
+                onTunEnabled = session::setTunEnabled,
                 onShare = { shareNode = it },
                 modifier = modifier,
             )

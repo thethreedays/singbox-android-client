@@ -16,6 +16,8 @@ data class DiagInput(
     val vpnGranted: Boolean,
     val alwaysOn: Boolean,
     val blockWithoutVpn: Boolean,
+    /** 默认全隧道。关掉后诊断按仅本地代理报告，不把缺少 VPN 权限当成 TUN 故障。 */
+    val tunEnabled: Boolean = true,
     val status: EngineStatus,
     val libboxLinked: Boolean,
     val nodeName: String?,
@@ -65,6 +67,9 @@ object ConnectionDiagnostics {
     }
 
     private fun permission(input: DiagInput): DiagStep {
+        if (!input.tunEnabled) {
+            return DiagStep("vpn", "捕获模式", DiagLevel.Warn, "当前是仅本地代理模式，不需要 VPN 权限。部分应用和 DNS 不会自动走代理。")
+        }
         if (!input.vpnGranted) {
             return DiagStep("vpn", "系统 VPN 权限", DiagLevel.Fail, "还没有授予 VPN 权限。连接时系统会再询问。")
         }
@@ -80,18 +85,19 @@ object ConnectionDiagnostics {
 
     private fun runtime(input: DiagInput): DiagStep {
         val core = if (input.libboxLinked) "已链入真实 libbox" else "当前是 stub，没有真实核心"
+        val noun = if (input.tunEnabled) "隧道" else "本地代理"
         val state = when (input.status) {
-            EngineStatus.Started -> "隧道运行中"
-            EngineStatus.Starting -> "隧道正在启动"
-            EngineStatus.Stopping -> "隧道正在停止"
-            EngineStatus.Stopped -> "隧道已停止"
+            EngineStatus.Started -> "${noun}运行中"
+            EngineStatus.Starting -> "${noun}正在启动"
+            EngineStatus.Stopping -> "${noun}正在停止"
+            EngineStatus.Stopped -> "${noun}已停止"
         }
         val level = when {
             !input.libboxLinked -> DiagLevel.Fail
             input.status == EngineStatus.Started -> DiagLevel.Pass
             else -> DiagLevel.Warn
         }
-        return DiagStep("core", "核心与隧道", level, "$state。$core。")
+        return DiagStep("core", if (input.tunEnabled) "核心与隧道" else "核心与本地代理", level, "$state。$core。")
     }
 
     private fun nodeAndDns(input: DiagInput): DiagStep {
@@ -123,7 +129,18 @@ object ConnectionDiagnostics {
 
     private fun leak(input: DiagInput): DiagStep {
         if (input.status != EngineStatus.Started) {
-            return DiagStep("leak", "出口与泄漏", DiagLevel.Warn, "隧道未连接，泄漏检查没有发出请求。")
+            val idle = if (input.tunEnabled) "隧道未连接，泄漏检查没有发出请求。" else "本地代理未连接，泄漏检查没有发出请求。"
+            return DiagStep("leak", "出口与泄漏", DiagLevel.Warn, idle)
+        }
+        if (!input.tunEnabled) {
+            // 仅本地代理不接管全机流量。探测结果只说明这台设备此刻的出口，不把它写成 TUN 故障。
+            val report = input.leak
+            val detail = when {
+                input.leakError != null -> input.leakError
+                report?.exit.isNullOrBlank() || report?.exit == "没有读到" -> "没有读到出口地址"
+                else -> "已读到出口。仅本地代理不接管未配置代理的应用和 DNS。"
+            }
+            return DiagStep("leak", "出口与泄漏", DiagLevel.Warn, detail)
         }
         if (input.leakError != null) {
             return DiagStep("leak", "出口与泄漏", DiagLevel.Fail, input.leakError)

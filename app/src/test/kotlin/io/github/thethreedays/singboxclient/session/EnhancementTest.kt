@@ -71,6 +71,41 @@ class EnhancementTest {
     }
 
     @Test
+    fun proxyOnlyDiagnosticsDoNotTreatMissingVpnAsBrokenTun() {
+        val steps = ConnectionDiagnostics.evaluate(
+            DiagInput(
+                vpnGranted = false,
+                alwaysOn = false,
+                blockWithoutVpn = false,
+                tunEnabled = false,
+                status = EngineStatus.Started,
+                libboxLinked = true,
+                nodeName = "edge",
+                nodeServer = "edge.example",
+                resolved = listOf("203.0.113.8"),
+                resolveError = null,
+                latencyMs = 42,
+                latencyError = null,
+                leak = LeakProbe.Report(
+                    exit = "198.51.100.9",
+                    dns = LeakCheck.Finding(LeakCheck.Level.LEAK, "DNS 没有走隧道"),
+                    ipv6 = LeakCheck.Finding(LeakCheck.Level.OK, "没有观察到本机公网 IPv6"),
+                    stun = LeakCheck.Finding(LeakCheck.Level.OK, "STUN 看到的地址和 HTTPS 出口一致"),
+                ),
+                leakError = null,
+            ),
+        )
+        assertEquals("捕获模式", steps[0].title)
+        assertEquals(DiagLevel.Warn, steps[0].level)
+        assertTrue(steps[0].reason.contains("仅本地代理"))
+        assertFalse(steps[0].reason.contains("还没有授予 VPN 权限"))
+        assertEquals("核心与本地代理", steps[1].title)
+        assertTrue(steps[1].reason.contains("本地代理运行中"))
+        assertEquals(DiagLevel.Warn, steps[4].level)
+        assertTrue(steps[4].reason.contains("仅本地代理"))
+    }
+
+    @Test
     fun webBlockingTouchesOnlyManagedRuleSets() {
         val custom = StoredRuleSet("custom", "my-list", "mine", "https://example.com/a.srs", "block", fileName = "custom.srs")
         val ads = StoredRuleSet("ads", "geosite-ads", "ads", RuleSetPresets.webBlock[0].httpsUrl, "block", fileName = "ads.srs")

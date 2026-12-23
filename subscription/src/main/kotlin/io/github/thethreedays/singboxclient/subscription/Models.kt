@@ -123,6 +123,11 @@ data class UserSettings(
      */
     val globalMode: Boolean = false,
     /**
+     * TUN 全隧道默认开启。关掉后只在本机开 mixed 代理，不建虚拟网卡，也不改系统路由。
+     * 旧配置没有这个字段时仍按全隧道读入，安全默认不变。
+     */
+    val tunEnabled: Boolean = true,
+    /**
      * 局域网共享默认关闭。打开后才在 0.0.0.0 上开 mixed 入站，
      * 同一网络里的设备才能把代理指过来。默认关掉，安全基线不变。
      */

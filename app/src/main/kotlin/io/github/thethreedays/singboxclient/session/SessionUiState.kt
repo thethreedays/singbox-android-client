@@ -110,8 +110,11 @@ data class SessionUiState(
     val panelPlan: String? = null,
     val panelUsage: String? = null,
     val globalMode: Boolean = false,
+    val tunEnabled: Boolean = true,
     val shareLan: Boolean = false,
     val shareLanPort: Int = 10808,
+    /** 仅本地代理连上后给首页复制的地址。全隧道时为空。 */
+    val proxyEndpoint: String = "",
     val subscriptionFetchMode: String = "auto",
     val subscriptionUserAgent: String = "default",
     val urlTestUrl: String = "https://www.gstatic.com/generate_204",

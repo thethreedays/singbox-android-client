@@ -33,5 +33,19 @@
             android:name=".TunnelControlService"
             android:exported="false"
             android:process=":core" />
+        <!--
+          仅本地代理不走 VpnService。和核心同一个 :core 进程，exported=false。
+          specialUse 的说明写成 local-proxy，避免被当成第二条 VPN。
+        -->
+        <service
+            android:name=".TunnelProxyService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:process=":core"
+            android:stopWithTask="false">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="local-proxy" />
+        </service>
     </application>
 </manifest>

@@ -43,6 +43,7 @@ fun SettingsScreen(
     onRequestNotifications: () -> Unit,
     onAddTile: () -> Unit,
     tileHint: Boolean,
+    onTunEnabled: (Boolean) -> Unit = {},
     onOpenAdvanced: () -> Unit,
     onOpenDiagnostics: () -> Unit = {},
     onBack: () -> Unit,
@@ -62,12 +63,25 @@ fun SettingsScreen(
         SupportText(tx("核心 sing-box ${SingBoxPin.VERSION}。内存软上限 $memoryMb MiB。", "Core sing-box ${SingBoxPin.VERSION}. Soft memory cap $memoryMb MiB."))
         Notice(
             tx(
-                "这些默认是开着的，而且没有开关：全隧道、DNS 劫持、加密 DNS、IPv6 进隧道、订阅加密存储、禁止明文日志和禁止备份。速度不能换掉它们。",
-                "These stay on, with no switch: full tunnel, DNS hijack, encrypted DNS, IPv6 in the tunnel, encrypted subscription storage, no plaintext logs, and no backup. Speed does not replace them.",
+                "这些默认是开着的：TUN 全隧道、DNS 劫持、加密 DNS、IPv6 进隧道、订阅加密存储、禁止明文日志和禁止备份。速度不能换掉它们。关掉 TUN 后只剩本地代理。",
+                "These stay on by default: TUN full tunnel, DNS hijack, encrypted DNS, IPv6 in the tunnel, encrypted subscription storage, no plaintext logs, and no backup. Speed does not replace them. Turning TUN off leaves only the local proxy.",
             ),
         )
 
         SectionLabel(tx("连接与安全", "Connection & security"))
+        ToggleCard(
+            listOf(
+                ToggleSpec(
+                    title = tx("TUN 全隧道模式", "TUN full-tunnel mode"),
+                    detail = tx(
+                        "开启时通过虚拟网卡接管全机流量和 DNS，防泄漏最强；关闭时仅启动本地 HTTP/SOCKS 混合代理端口，不接管全局路由",
+                        "When on, a virtual interface takes all device traffic and DNS, which is the strongest leak protection. When off, only a local HTTP/SOCKS mixed port starts, and system routing is left alone.",
+                    ),
+                    checked = state.tunEnabled,
+                    onCheckedChange = onTunEnabled,
+                ),
+            ),
+        )
         SupportText(
             if (state.alwaysOn && state.blockWithoutVpn) {
                 tx("始终开启和未连接阻断都已指向航道。", "Always-on and block-without-VPN both point at this app.")

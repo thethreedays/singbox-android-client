@@ -67,6 +67,7 @@ object ConfigGenerator {
         add(settings.hysteriaUpMbps.toString())
         add(settings.hysteriaDownMbps.toString())
         add(settings.globalMode.toString())
+        add(settings.tunEnabled.toString())
         add(settings.shareLan.toString())
         add(settings.shareLanPort.toString())
         add(settings.subscriptionFetchMode)
@@ -152,10 +153,18 @@ object ConfigGenerator {
             })
             put("dns", dns(settings, split, acceptedHosts))
             put("inbounds", buildJsonArray {
-                add(tunInbound(platform))
-                if (settings.shareLan) add(lanInbound(settings.shareLanPort))
-                // 订阅走代理时，本机要有一个只听回环的 mixed。不绑 0.0.0.0，局域网基线不变。
-                else if (FetchPolicy.wantsLocalProxy(settings.subscriptionFetchMode)) add(loopbackInbound(settings.shareLanPort))
+                // Windows 仍由桌面端自己决定要不要 TUN。Android 关掉 tunEnabled 时不写 tun 入站。
+                val proxyOnly = platform == ConfigPlatform.ANDROID && !settings.tunEnabled
+                if (!proxyOnly) add(tunInbound(platform))
+                if (proxyOnly) {
+                    // 仅本地代理：默认只听回环。用户明确打开局域网共享后才绑 0.0.0.0。
+                    add(proxyOnlyInbound(settings.shareLan))
+                } else if (settings.shareLan) {
+                    add(lanInbound(settings.shareLanPort))
+                } else if (FetchPolicy.wantsLocalProxy(settings.subscriptionFetchMode)) {
+                    // 订阅走代理时，本机要有一个只听回环的 mixed。不绑 0.0.0.0，局域网基线不变。
+                    add(loopbackInbound(settings.shareLanPort))
+                }
             })
             put("outbounds", outbounds(nodes, groups, defaultTag, needsDirect, detours, settings, probeInterval))
             val endpointList = endpoints(nodes, detours)
@@ -185,6 +194,14 @@ object ConfigGenerator {
         // 只在用户打开共享后监听所有网卡。默认配置里没有这一段。
         put("listen", "0.0.0.0")
         put("listen_port", safePort)
+    }
+
+    private fun proxyOnlyInbound(shareLan: Boolean): JsonObject = buildJsonObject {
+        put("type", "mixed")
+        put("tag", "mixed-proxy")
+        // 7890 只给仅本地代理模式。没开共享时地址出不了这台设备。
+        put("listen", if (shareLan) "0.0.0.0" else "127.0.0.1")
+        put("listen_port", FetchPolicy.PROXY_ONLY_PORT)
     }
 
     private fun loopbackInbound(port: Int): JsonObject = buildJsonObject {

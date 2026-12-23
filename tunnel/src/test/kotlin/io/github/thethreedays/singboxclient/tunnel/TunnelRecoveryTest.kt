@@ -56,6 +56,25 @@ class TunnelRecoveryTest {
     }
 
     @Test
+    fun proxyBridgeRefusesTunAndDoesNotNeedVpnProtect() {
+        val service = Robolectric.buildService(TunnelProxyService::class.java).create().get()
+        val bridge = ProxyBridge(service)
+        assertTrue(bridge.protect(3))
+        val failed = runCatching {
+            bridge.establish(
+                io.github.thethreedays.singboxclient.core.TunSpec(
+                    mtu = 1500,
+                    addresses = emptyList(),
+                    routes = emptyList(),
+                ),
+            )
+        }
+        assertTrue(failed.isFailure)
+        assertEquals("本地代理 127.0.0.1:7890", TunnelProxyService.proxyNotice("""{"inbounds":[{"listen":"127.0.0.1","listen_port":7890}]}"""))
+        assertEquals("本地代理 0.0.0.0:7890", TunnelProxyService.proxyNotice("""{"inbounds":[{"listen":"0.0.0.0","listen_port":7890}]}"""))
+    }
+
+    @Test
     fun tunEstablisherCloseIsIdempotent() {
         val service = Robolectric.buildService(android.net.VpnService::class.java).create().get()
         val establisher = TunEstablisher(service)

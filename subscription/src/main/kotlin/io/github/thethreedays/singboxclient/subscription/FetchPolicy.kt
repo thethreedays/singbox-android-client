@@ -17,6 +17,8 @@ object FetchPolicy {
 
     const val LOCAL_PROXY_HOST = "127.0.0.1"
     const val LOCAL_PROXY_PORT = 10808
+    /** 仅本地代理模式的 mixed 端口。和隧道模式下的局域网共享端口分开，避免两套入口混用。 */
+    const val PROXY_ONLY_PORT = 7890
 
     fun normalize(mode: String?): String = mode?.takeIf { it in MODES } ?: AUTO
 

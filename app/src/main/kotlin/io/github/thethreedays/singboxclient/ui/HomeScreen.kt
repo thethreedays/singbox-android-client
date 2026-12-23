@@ -40,6 +40,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.thethreedays.singboxclient.core.EngineStatus
 import io.github.thethreedays.singboxclient.session.AUTO_NODE_ID
@@ -52,6 +53,7 @@ fun HomeScreen(
     onDisconnect: () -> Unit,
     onSelect: (String) -> Unit = {},
     onGlobalMode: (Boolean) -> Unit = {},
+    onTunEnabled: (Boolean) -> Unit = {},
     onShare: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
@@ -68,6 +70,7 @@ fun HomeScreen(
         else -> selected?.region
     }.orEmpty()
     val share = HomeShare.target(state)
+    val context = LocalContext.current
     val action = if (connected) tx("断开", "Disconnect") else tx("连接", "Connect")
     val caption = state.statusDetail ?: if (connected) {
         current
@@ -105,6 +108,34 @@ fun HomeScreen(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ModeChip(tx("规则模式", "Rule"), !state.globalMode, Modifier.weight(1f)) { onGlobalMode(false) }
                 ModeChip(tx("全局模式", "Global"), state.globalMode, Modifier.weight(1f)) { onGlobalMode(true) }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ModeChip(tx("TUN 全隧道", "TUN tunnel"), state.tunEnabled, Modifier.weight(1f)) { onTunEnabled(true) }
+                ModeChip(tx("本地代理", "Local proxy"), !state.tunEnabled, Modifier.weight(1f)) { onTunEnabled(false) }
+            }
+            if (connected && !state.tunEnabled) {
+                Spacer(Modifier.height(12.dp))
+                Notice(
+                    tx(
+                        "仅本地代理模式 · 部分应用和 DNS 不会自动走代理",
+                        "Local proxy only · some apps and DNS will not use the proxy automatically",
+                    ),
+                    quiet = true,
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        state.proxyEndpoint.ifBlank { "127.0.0.1:7890" },
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    TextButton(onClick = {
+                        val endpoint = state.proxyEndpoint.ifBlank { "127.0.0.1:7890" }
+                        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("proxy", endpoint))
+                    }) { Text(tx("复制", "Copy")) }
+                }
             }
             Spacer(Modifier.height(14.dp))
             GroupCard {

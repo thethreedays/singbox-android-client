@@ -3,7 +3,6 @@ package io.github.thethreedays.singboxclient.session
 import android.content.Context
 import android.content.Intent
 import android.net.VpnService
-import androidx.core.content.ContextCompat
 import io.github.thethreedays.singboxclient.core.BoxEngine
 import io.github.thethreedays.singboxclient.core.CoreLimits
 import io.github.thethreedays.singboxclient.core.EngineStatus
@@ -49,7 +48,7 @@ import io.github.thethreedays.singboxclient.subscription.SubscriptionTooLargeExc
 import io.github.thethreedays.singboxclient.subscription.SubscriptionUrl
 import io.github.thethreedays.singboxclient.subscription.UserSettings
 import io.github.thethreedays.singboxclient.tunnel.TunnelRuntime
-import io.github.thethreedays.singboxclient.tunnel.TunnelVpnService
+import io.github.thethreedays.singboxclient.tunnel.TunnelCapture
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -69,6 +68,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import java.io.IOException
 import java.net.UnknownHostException
@@ -309,6 +309,15 @@ class SessionController(
                 withContext(Dispatchers.IO) {
                     store.write(BlobNames.ACTIVE_CONFIG, config.toByteArray(Charsets.UTF_8))
                 }
+                if (!snapshot.settings.tunEnabled) {
+                    // 仅本地代理不申请 VPN，也不打开 TUN。
+                    if (snapshot.useRawConfig) {
+                        message("原始自定义 JSON 需要 TUN 全隧道模式")
+                        return@launch
+                    }
+                    startService()
+                    return@launch
+                }
                 val prepare = try {
                     VpnService.prepare(appContext)
                 } catch (cancelled: CancellationException) {
@@ -337,9 +346,7 @@ class SessionController(
     }
 
     fun disconnect() {
-        appContext.startService(
-            Intent(appContext, TunnelVpnService::class.java).setAction(TunnelVpnService.ACTION_STOP),
-        )
+        TunnelCapture.stop(appContext)
     }
 
     fun consumeMessage() {
@@ -528,6 +535,7 @@ class SessionController(
                     ConnectionDiagnostics.evaluate(
                         DiagInput(
                             vpnGranted = GuardedCall.orElse(false) { VpnService.prepare(appContext) == null },
+                            tunEnabled = snapshot.settings.tunEnabled,
                             alwaysOn = lockdownState.alwaysOn,
                             blockWithoutVpn = lockdownState.blockWithoutVpn,
                             status = TunnelRuntime.state.value.status,
@@ -742,10 +750,7 @@ class SessionController(
                 if (!io.github.thethreedays.singboxclient.core.NetworkRecovery.switched(previous, kind)) return
                 if (TunnelRuntime.state.value.status != EngineStatus.Started) return
                 runCatching {
-                    ContextCompat.startForegroundService(
-                        appContext,
-                        Intent(appContext, TunnelVpnService::class.java).setAction(TunnelVpnService.ACTION_RECOVER),
-                    )
+                    TunnelCapture.recover(appContext, snapshot.settings.tunEnabled)
                 }
                 logs.post(io.github.thethreedays.singboxclient.core.LogLevel.INFO, "网络", "网络切换，正在重连")
             }
@@ -1126,6 +1131,16 @@ class SessionController(
         scope.launch {
             mutate { it.copy(settings = it.settings.copy(shareLan = enabled)) }
             applyConfigIfConnected()
+        }
+    }
+
+    fun setTunEnabled(enabled: Boolean) {
+        scope.launch {
+            val wasConnected = TunnelRuntime.state.value.status == EngineStatus.Started ||
+                TunnelRuntime.state.value.status == EngineStatus.Starting
+            mutate { it.copy(settings = it.settings.copy(tunEnabled = enabled)) }
+            TunnelSignals.publishMode(appContext, enabled)
+            if (wasConnected) restartCapture()
         }
     }
 
@@ -1541,10 +1556,7 @@ class SessionController(
                 store.write(BlobNames.ACTIVE_CONFIG, config.toByteArray(Charsets.UTF_8))
             }
             // 入站和路由变了，selector 切换不够，按新配置重连。
-            ContextCompat.startForegroundService(
-                appContext,
-                Intent(appContext, TunnelVpnService::class.java).setAction(TunnelVpnService.ACTION_RECOVER),
-            )
+            TunnelCapture.recover(appContext, snapshot.settings.tunEnabled)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -1563,10 +1575,7 @@ class SessionController(
                 TunnelRuntime.activeEngine?.selectOutbound("proxy", outbound) == true
             if (!switched) {
                 // selector 切不过去时整段重连。ACTIVE_CONFIG 已经是新节点，恢复后不会回到旧出口。
-                ContextCompat.startForegroundService(
-                    appContext,
-                    Intent(appContext, TunnelVpnService::class.java).setAction(TunnelVpnService.ACTION_RECOVER),
-                )
+                TunnelCapture.recover(appContext, snapshot.settings.tunEnabled)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -1618,7 +1627,7 @@ class SessionController(
     ): FetchResult {
         val mode = FetchPolicy.resolve(overrideMode, snapshot.settings.subscriptionFetchMode)
         val userAgent = FetchPolicy.userAgent(snapshot.settings.subscriptionUserAgent)
-        val port = snapshot.settings.shareLanPort.takeIf { it in 1024..65535 } ?: FetchPolicy.LOCAL_PROXY_PORT
+        val port = localProxyPort()
         val tunnelActive = TunnelRuntime.state.value.status == EngineStatus.Started
         val proxyReachable = http.proxyReachable(port)
         val attempts = FetchPolicy.attempts(mode, tunnelActive, proxyReachable)
@@ -1771,10 +1780,30 @@ class SessionController(
     }
 
     private fun startService() {
-        ContextCompat.startForegroundService(
-            appContext,
-            Intent(appContext, TunnelVpnService::class.java),
-        )
+        TunnelCapture.start(appContext, snapshot.settings.tunEnabled)
+    }
+
+    private fun localProxyPort(): Int {
+        if (!snapshot.settings.tunEnabled) return FetchPolicy.PROXY_ONLY_PORT
+        return snapshot.settings.shareLanPort.takeIf { it in 1024..65535 } ?: FetchPolicy.LOCAL_PROXY_PORT
+    }
+
+    private fun proxyEndpoint(settings: UserSettings): String {
+        if (settings.tunEnabled) return ""
+        val host = if (settings.shareLan) LanAddress.ipv4() ?: "0.0.0.0" else FetchPolicy.LOCAL_PROXY_HOST
+        return "$host:${FetchPolicy.PROXY_ONLY_PORT}"
+    }
+
+    private suspend fun restartCapture() {
+        TunnelCapture.stop(appContext)
+        val stopped = withTimeoutOrNull(8_000) {
+            TunnelRuntime.state.first { it.status == EngineStatus.Stopped }
+        }
+        if (stopped == null) {
+            message("切换模式超时")
+            return
+        }
+        connect()
     }
 
     private fun publish(ewma: Map<String, Double> = snapshot.ewmaMs) {
@@ -1868,8 +1897,10 @@ class SessionController(
                 )
             },
             globalMode = snapshot.settings.globalMode,
+            tunEnabled = snapshot.settings.tunEnabled,
             shareLan = snapshot.settings.shareLan,
-            shareLanPort = snapshot.settings.shareLanPort,
+            shareLanPort = if (snapshot.settings.tunEnabled) snapshot.settings.shareLanPort else FetchPolicy.PROXY_ONLY_PORT,
+            proxyEndpoint = proxyEndpoint(snapshot.settings),
             subscriptionFetchMode = snapshot.settings.subscriptionFetchMode,
             subscriptionUserAgent = snapshot.settings.subscriptionUserAgent,
             urlTestUrl = snapshot.settings.urlTestUrl,
@@ -1888,6 +1919,7 @@ class SessionController(
             panelUsage = panelUsage,
         )
         rememberSecrets()
+        TunnelSignals.publishMode(appContext, snapshot.settings.tunEnabled)
     }
 
     private fun portalPresent(): Boolean {
