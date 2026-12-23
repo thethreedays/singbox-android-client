@@ -1,0 +1,92 @@
+name: Release Android
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.0"
+          cache: true
+
+      - name: Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          log-accepted-android-sdk-licenses: false
+
+      - name: Install SDK and NDK
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;28.0.13004108"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.0.13004108" >> "$GITHUB_ENV"
+
+      - name: Set up Java 17 for libbox
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install SagerNet gomobile and gobind
+        run: |
+          go install -v github.com/sagernet/gomobile/cmd/gomobile@v0.1.13
+          go install -v github.com/sagernet/gomobile/cmd/gobind@v0.1.13
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Build libbox.aar from sing-box v1.14.9
+        run: bash scripts/build-libbox.sh
+
+      - name: Set up Java 21 for Gradle
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Build APKs with libbox
+        env:
+          RELEASE_STORE_BASE64: ${{ secrets.RELEASE_STORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          if [ -n "$RELEASE_STORE_BASE64" ]; then
+            echo "$RELEASE_STORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            export RELEASE_STORE_FILE="$RUNNER_TEMP/release.jks"
+            ./gradlew :app:assembleRelease --stacktrace
+            echo "APK_DIR=app/build/outputs/apk/release" >> "$GITHUB_ENV"
+          else
+            echo "RELEASE_STORE_BASE64 is not configured; building installable debug-signed APKs with real libbox.aar."
+            ./gradlew :app:assembleDebug --stacktrace
+            echo "APK_DIR=app/build/outputs/apk/debug" >> "$GITHUB_ENV"
+          fi
+
+      - name: Package APKs and SHA256SUMS
+        run: |
+          rm -rf artifacts
+          mkdir -p artifacts
+          cp "$APK_DIR"/*.apk artifacts/
+          ls -la artifacts/*.apk
+          (cd artifacts && sha256sum *.apk > SHA256SUMS)
+          cat artifacts/SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hangdao-android
+          path: artifacts
+          if-no-files-found: error
+
+      - name: Upload GitHub Release assets
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/**
+          fail_on_unmatched_files: true
