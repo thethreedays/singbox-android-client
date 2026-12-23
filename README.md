@@ -80,6 +80,10 @@ export ANDROID_HOME=/path/to/android-sdk
 
 `:app` 界面，`:tunnel` VPN 服务，`:storage` 加密存储，`:subscription` 解析和配置，`:core-api` 与 Android 无关的合同和算法，`:core-stub` / `:core-libbox` 两种引擎实现。阅读顺序写在架构说明里。
 
+## Windows 桌面版
+
+同一套订阅和配置逻辑也有 Windows 窗口。做法、管理员要求和核心获取见 [docs/Windows桌面版.md](docs/Windows桌面版.md)。
+
 ## 许可证
 
 GPL-3.0。全文见 [LICENSE](LICENSE)。libbox 来自同样是 GPL 的 sing-box，只通过官方标签构建，不把别人的客户端代码抄进来。

@@ -1,0 +1,20 @@
+name: Desktop
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      # 桌面模块不依赖 Android SDK。共享的订阅和配置测试一起跑。
+      - name: Shared and desktop unit tests
+        run: ./gradlew :core-api:test :subscription:test :desktop:test --stacktrace

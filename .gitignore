@@ -9,4 +9,7 @@ captures/
 *.apk
 *.aab
 core-libbox/libs/*.aar
+desktop/core/*.exe
+desktop/core/*.dll
+desktop/core/sing-box
 .DS_Store
