@@ -4,14 +4,19 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -43,13 +48,39 @@ fun DiagnosticsScreen(
             SupportText(tx("正在检查", "Checking"))
         }
         state.diagnostics.forEach { step ->
-            val mark = when (step.level) {
-                DiagLevel.Pass -> tx("通过", "Pass")
-                DiagLevel.Warn -> tx("注意", "Warn")
-                DiagLevel.Fail -> tx("失败", "Fail")
+            val (mark, badgeBg, badgeFg) = when (step.level) {
+                DiagLevel.Pass -> Triple(
+                    tx("通过", "Pass"),
+                    MaterialTheme.colorScheme.primaryContainer,
+                    MaterialTheme.colorScheme.primary,
+                )
+                DiagLevel.Warn -> Triple(
+                    tx("注意", "Warn"),
+                    MaterialTheme.colorScheme.tertiaryContainer,
+                    MaterialTheme.colorScheme.onTertiaryContainer,
+                )
+                DiagLevel.Fail -> Triple(
+                    tx("失败", "Fail"),
+                    MaterialTheme.colorScheme.errorContainer,
+                    MaterialTheme.colorScheme.error,
+                )
             }
-            GroupCard {
-                Text("${phrase(step.title)} · $mark", style = MaterialTheme.typography.titleSmall)
+            GroupCard(contentPadding = PaddingValues(16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(phrase(step.title), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                    Surface(shape = MaterialTheme.shapes.extraSmall, color = badgeBg) {
+                        Text(
+                            mark,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = badgeFg,
+                        )
+                    }
+                }
                 SupportText(phrase(step.reason))
             }
         }

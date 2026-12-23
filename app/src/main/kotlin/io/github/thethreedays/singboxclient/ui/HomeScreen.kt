@@ -1,12 +1,8 @@
 package io.github.thethreedays.singboxclient.ui
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -35,16 +31,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.thethreedays.singboxclient.core.EngineStatus
 import io.github.thethreedays.singboxclient.session.AUTO_NODE_ID
 import io.github.thethreedays.singboxclient.session.SessionUiState
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 @Composable
 fun HomeScreen(
@@ -77,7 +78,6 @@ fun HomeScreen(
     } else {
         tx("流量还在本机", "Traffic stays on this device")
     }
-    // 内容不满一屏时居中，满了还能滚。只靠顶部对齐的话，下面会空出一大块。
     BoxWithConstraints(modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
@@ -91,29 +91,31 @@ fun HomeScreen(
                 Text(phrase("航道"), style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
                 StatusPill(statusLabel(state), connected)
             }
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(20.dp))
             StatusMark(connected = connected, action = action) {
                 if (connected) onDisconnect() else onConnect()
             }
             Spacer(Modifier.height(16.dp))
             Text(statusLabel(state), style = MaterialTheme.typography.headlineSmall)
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(4.dp))
             Text(
                 caption,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
-            Spacer(Modifier.height(22.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ModeChip(tx("规则模式", "Rule"), !state.globalMode, Modifier.weight(1f)) { onGlobalMode(false) }
-                ModeChip(tx("全局模式", "Global"), state.globalMode, Modifier.weight(1f)) { onGlobalMode(true) }
-            }
+            Spacer(Modifier.height(20.dp))
+            SegmentedChoices(
+                options = listOf("rule" to tx("规则模式", "Rule"), "global" to tx("全局模式", "Global")),
+                selected = if (state.globalMode) "global" else "rule",
+                onSelect = { onGlobalMode(it == "global") },
+            )
             Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ModeChip(tx("TUN 全隧道", "TUN tunnel"), state.tunEnabled, Modifier.weight(1f)) { onTunEnabled(true) }
-                ModeChip(tx("本地代理", "Local proxy"), !state.tunEnabled, Modifier.weight(1f)) { onTunEnabled(false) }
-            }
+            SegmentedChoices(
+                options = listOf("tun" to tx("TUN 全隧道", "TUN tunnel"), "local" to tx("本地代理", "Local proxy")),
+                selected = if (state.tunEnabled) "tun" else "local",
+                onSelect = { onTunEnabled(it == "tun") },
+            )
             if (connected && !state.tunEnabled) {
                 Spacer(Modifier.height(12.dp))
                 Notice(
@@ -124,23 +126,33 @@ fun HomeScreen(
                     quiet = true,
                 )
                 Spacer(Modifier.height(8.dp))
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        state.proxyEndpoint.ifBlank { "127.0.0.1:7890" },
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    TextButton(onClick = {
-                        val endpoint = state.proxyEndpoint.ifBlank { "127.0.0.1:7890" }
-                        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
-                        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("proxy", endpoint))
-                    }) { Text(tx("复制", "Copy")) }
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            state.proxyEndpoint.ifBlank { "127.0.0.1:7890" },
+                            modifier = Modifier.weight(1f),
+                            style = HangxianMonoMedium,
+                        )
+                        TextButton(onClick = {
+                            val endpoint = state.proxyEndpoint.ifBlank { "127.0.0.1:7890" }
+                            val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                            clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("proxy", endpoint))
+                        }) { Text(tx("复制", "Copy")) }
+                    }
                 }
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(16.dp))
             GroupCard {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     RegionBadge(region.ifBlank { "·" })
@@ -168,7 +180,7 @@ fun HomeScreen(
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(tx("自动选择", "Auto select"), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
@@ -178,7 +190,6 @@ fun HomeScreen(
                             if (enabled) {
                                 onSelect(AUTO_NODE_ID)
                             } else {
-                                // 关掉自动选择时落到当前推荐或已选手动节点，选择逻辑仍走原来的 select。
                                 val fallback = state.nodes.firstOrNull { it.name == state.recommendedName }?.id
                                     ?: selected?.id
                                     ?: state.nodes.firstOrNull()?.id
@@ -188,7 +199,7 @@ fun HomeScreen(
                     )
                 }
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(16.dp))
             PrimaryButton(action, onClick = { if (connected) onDisconnect() else onConnect() })
             if (!state.libboxLinked) {
                 Spacer(Modifier.height(12.dp))
@@ -206,91 +217,113 @@ fun HomeScreen(
 }
 
 @Composable
-private fun ModeChip(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        modifier = modifier,
-        shape = MaterialTheme.shapes.large,
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Text(
-            label,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            style = MaterialTheme.typography.titleSmall,
-            textAlign = TextAlign.Center,
-        )
-    }
-}
-
-@Composable
 private fun RegionBadge(code: String) {
     Surface(
-        shape = MaterialTheme.shapes.small,
+        shape = MaterialTheme.shapes.extraSmall,
         color = MaterialTheme.colorScheme.primaryContainer,
     ) {
         Text(
             code.take(2).uppercase(),
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            style = HangxianMonoMedium,
+            color = MaterialTheme.colorScheme.onPrimaryContainer,
         )
     }
 }
 
 /**
- * 首页的视觉中心。未连接时环是静止的，避免看起来像正在加载；
- * 连上之后才缓慢呼吸，表示隧道开着，而不是一个新的进度。
+ * 首页航海仪表盘主控按钮：静止、清晰，无呼吸光晕；
+ * 仅在连接状态变化时做 240ms 的色彩过渡。
  */
 @Composable
 private fun StatusMark(connected: Boolean, action: String, onClick: () -> Unit) {
-    val target = MaterialTheme.colorScheme.primary
-    val color by animateColorAsState(target, tween(420), label = "status")
-    val breathe by rememberInfiniteTransition(label = "breathe").animateFloat(
-        initialValue = 0.35f,
-        targetValue = 0.9f,
-        animationSpec = infiniteRepeatable(tween(1800, easing = LinearEasing), RepeatMode.Reverse),
-        label = "glow",
+    val accent = MaterialTheme.colorScheme.primary
+    val hairline = MaterialTheme.colorScheme.outlineVariant
+    val tickColor by animateColorAsState(
+        if (connected) accent.copy(alpha = 0.65f) else hairline,
+        tween(240),
+        label = "tick",
     )
-    val glow = if (connected) breathe else 0.18f
-    val dark = MaterialTheme.colorScheme.background == Mist.Sea
-    // 浅色用雾绿实心环；深色连上之后才把薄荷光铺开，避免未连接时也像在闪。
-    val ring = if (dark) color else Mist.MistGreen
-    Box(Modifier.size(212.dp), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(212.dp)) {
-            val radius = size.minDimension / 2f
-            if (dark && connected) {
-                drawCircle(color = color.copy(alpha = 0.10f + glow * 0.16f), radius = radius * 0.98f)
-            }
-            drawCircle(color = ring.copy(alpha = if (dark) 0.18f + glow * 0.22f else 0.55f), radius = radius * 0.98f)
-            drawCircle(color = ring.copy(alpha = if (dark) 0.22f + glow * 0.20f else 0.72f), radius = radius * 0.78f)
+    val guideColor by animateColorAsState(
+        if (connected) accent else hairline,
+        tween(240),
+        label = "guide",
+    )
+    val fill by animateColorAsState(
+        if (connected) accent else MaterialTheme.colorScheme.surfaceContainerLowest,
+        tween(240),
+        label = "fill",
+    )
+    val content by animateColorAsState(
+        if (connected) MaterialTheme.colorScheme.onPrimary else accent,
+        tween(240),
+        label = "content",
+    )
+    val borderColor by animateColorAsState(
+        if (connected) accent else MaterialTheme.colorScheme.outline,
+        tween(240),
+        label = "border",
+    )
+    Box(Modifier.size(188.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(188.dp)) {
+            val center = Offset(size.width / 2f, size.height / 2f)
+            val outerR = size.minDimension / 2f - 2.dp.toPx()
+            val innerR = outerR * 0.72f
             drawCircle(
-                color = ring.copy(alpha = if (dark) 0.28f + glow * 0.18f else 0.90f),
-                radius = radius * 0.78f,
-                style = Stroke(width = 1.6.dp.toPx()),
+                color = hairline,
+                radius = outerR,
+                center = center,
+                style = Stroke(width = 1.dp.toPx()),
             )
-            drawCircle(color = ring.copy(alpha = if (dark) 0.30f + glow * 0.16f else 0.95f), radius = radius * 0.58f)
+            val ticks = 24
+            for (i in 0 until ticks) {
+                val angle = (i * (360.0 / ticks) - 90.0) * PI / 180.0
+                val major = i % 6 == 0
+                val len = if (major) 10.dp.toPx() else 5.dp.toPx()
+                val startR = outerR - 6.dp.toPx()
+                val endR = startR - len
+                val start = Offset(
+                    center.x + (cos(angle) * startR).toFloat(),
+                    center.y + (sin(angle) * startR).toFloat(),
+                )
+                val end = Offset(
+                    center.x + (cos(angle) * endR).toFloat(),
+                    center.y + (sin(angle) * endR).toFloat(),
+                )
+                drawLine(
+                    color = if (major && connected) accent else tickColor,
+                    start = start,
+                    end = end,
+                    strokeWidth = if (major) 2.dp.toPx() else 1.2.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+            }
             drawCircle(
-                color = color.copy(alpha = if (connected) 0.28f + glow * 0.20f else 0.16f),
-                radius = radius * 0.58f,
-                style = Stroke(width = 1.6.dp.toPx()),
+                color = guideColor,
+                radius = innerR,
+                center = center,
+                style = Stroke(width = if (connected) 1.5.dp.toPx() else 1.dp.toPx()),
             )
         }
         Surface(
             modifier = Modifier
-                .size(92.dp)
+                .size(96.dp)
                 .clip(CircleShape)
                 .clickable(role = Role.Button, onClick = onClick)
                 .semantics { contentDescription = action },
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            color = fill,
             shadowElevation = 0.dp,
             tonalElevation = 0.dp,
-            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            border = BorderStroke(1.5.dp, borderColor),
         ) {
-            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Icon(HangxianIcons.Power, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
-                Text(action, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            Column(
+                Modifier.fillMaxSize(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+            ) {
+                Icon(HangxianIcons.Power, contentDescription = null, tint = content, modifier = Modifier.size(24.dp))
+                Text(action, style = MaterialTheme.typography.labelLarge, color = content)
             }
         }
     }

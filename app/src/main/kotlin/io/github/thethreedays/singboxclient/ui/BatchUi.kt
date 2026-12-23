@@ -12,6 +12,7 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -320,12 +321,18 @@ fun QrShare(session: SessionController, nodeId: String, modifier: Modifier, onBa
                 }
             }
             val grid = remember(link) { QrCodec.encode(link) }
-            Canvas(Modifier.size(240.dp)) {
-                val cell = size.minDimension / grid.size
-                for (y in 0 until grid.size) {
-                    for (x in 0 until grid.size) {
-                        if (!grid.dark[y * grid.size + x]) continue
-                        drawRect(Color.Black, Offset(x * cell, y * cell), Size(cell, cell))
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = Color.White,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Canvas(Modifier.padding(16.dp).size(220.dp)) {
+                    val cell = size.minDimension / grid.size
+                    for (y in 0 until grid.size) {
+                        for (x in 0 until grid.size) {
+                            if (!grid.dark[y * grid.size + x]) continue
+                            drawRect(Color.Black, Offset(x * cell, y * cell), Size(cell, cell))
+                        }
                     }
                 }
             }

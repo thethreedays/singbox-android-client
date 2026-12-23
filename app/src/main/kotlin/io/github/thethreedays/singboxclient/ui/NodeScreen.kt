@@ -1,17 +1,25 @@
 package io.github.thethreedays.singboxclient.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -27,8 +35,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import io.github.thethreedays.singboxclient.core.CatalogItem
 import io.github.thethreedays.singboxclient.core.NodeCatalog
@@ -64,8 +74,15 @@ fun NodeScreen(
         hideTimedOut,
     )
     val sections = NodeCatalog.sections(shown, groupBy)
-    Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+    Column(
+        modifier = modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
             Text(tx("节点", "Nodes"), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
             TonalButton(
                 text = if (state.testing) tx("测试中", "Testing") else tx("测试延迟", "Test latency"),
@@ -73,41 +90,64 @@ fun NodeScreen(
                 enabled = state.nodes.isNotEmpty() && !state.testing,
                 fillMaxWidth = false,
             )
-            TextButton(onClick = onAdd) { Text("+") }
+            Surface(
+                onClick = onAdd,
+                modifier = Modifier.size(46.dp),
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text("+", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
+                }
+            }
         }
         InputField(query, { query = it }, label = tx("搜索", "Search"), singleLine = true, leadingIcon = HangxianIcons.Search)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { sort = NodeCatalog.SORT_LATENCY }) { Text(tx("按延迟排序", "Sort by latency")) }
-            TextButton(onClick = { hideTimedOut = !hideTimedOut }) {
-                Text(if (hideTimedOut) tx("显示超时", "Show timed out") else tx("隐藏超时", "Hide timed out"))
-            }
-            TextButton(onClick = {
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SoftChip(
+                label = sortCaption(sort),
+                selected = sort != NodeCatalog.SORT_NAME,
+            ) {
                 sort = when (sort) {
                     NodeCatalog.SORT_NAME -> NodeCatalog.SORT_LATENCY
                     NodeCatalog.SORT_LATENCY -> NodeCatalog.SORT_FAVORITE
                     else -> NodeCatalog.SORT_NAME
                 }
-            }) { Text(sortCaption(sort)) }
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            TextButton(onClick = {
+            }
+            SoftChip(
+                label = if (hideTimedOut) tx("显示超时", "Show timed out") else tx("隐藏超时", "Hide timed out"),
+                selected = hideTimedOut,
+            ) { hideTimedOut = !hideTimedOut }
+            SoftChip(
+                label = if (groupBy == NodeCatalog.GROUP_REGION) tx("按地区", "Region") else tx("按订阅", "Sub"),
+                selected = false,
+            ) {
                 groupBy = if (groupBy == NodeCatalog.GROUP_REGION) NodeCatalog.GROUP_SUBSCRIPTION else NodeCatalog.GROUP_REGION
-            }) {
-                Text(if (groupBy == NodeCatalog.GROUP_REGION) tx("按地区分组", "Group by region") else tx("按订阅分组", "Group by subscription"))
             }
-            TextButton(onClick = onDedupe, enabled = state.nodes.isNotEmpty()) { Text(tx("去重", "Remove duplicates")) }
+            SoftChip(
+                label = tx("去重", "Dedupe"),
+                selected = false,
+            ) { if (state.nodes.isNotEmpty()) onDedupe() }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            TextButton(onClick = { onStrategy(PolicyGroup.URLTEST) }, enabled = state.nodes.isNotEmpty()) {
-                Text(tx("自动最快", "Auto fastest"))
-            }
-            TextButton(onClick = { onStrategy(PolicyGroup.FALLBACK) }, enabled = state.nodes.isNotEmpty()) {
-                Text(tx("自动故障转移", "Auto failover"))
-            }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CompactActionButton(
+                label = tx("自动最快", "Auto fastest"),
+                enabled = state.nodes.isNotEmpty(),
+                modifier = Modifier.weight(1f),
+            ) { onStrategy(PolicyGroup.URLTEST) }
+            CompactActionButton(
+                label = tx("故障转移", "Failover"),
+                enabled = state.nodes.isNotEmpty(),
+                modifier = Modifier.weight(1f),
+            ) { onStrategy(PolicyGroup.FALLBACK) }
         }
         Text(
             tx("共 ${shown.size} 个节点", "${shown.size} nodes"),
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum"),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (state.nodes.isEmpty()) {
@@ -115,12 +155,12 @@ fun NodeScreen(
         } else {
             LazyColumn(
                 contentPadding = PaddingValues(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 item(key = AUTO_NODE_ID, contentType = "auto") {
                     AutoSelectCard(
                         selected = state.autoSelect && state.activeGroupId == null,
-                        subtitle = tx("按平滑延迟选择，并避免来回切换", "Picks by smoothed latency and avoids flapping"),
+                        subtitle = tx("按平滑延迟选择，避免频繁切换", "Picks by smoothed latency and avoids flapping"),
                         onClick = { onSelect(AUTO_NODE_ID) },
                     )
                 }
@@ -128,15 +168,29 @@ fun NodeScreen(
                     item(key = "section-$title", contentType = "section") {
                         val closed = title in collapsed
                         GroupCard {
-                            TextButton(onClick = {
-                                collapsed = if (closed) collapsed - title else collapsed + title
-                            }) {
-                                Text((if (closed) "▸ " else "▾ ") + phrase(title) + " · ${members.size}")
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { collapsed = if (closed) collapsed - title else collapsed + title }
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    (if (closed) "▸ " else "▾ ") + phrase(title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    members.size.toString(),
+                                    style = HangxianMono,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
                             }
                             if (!closed) {
-                                members.forEachIndexed { index, item ->
+                                members.forEach { item ->
                                     val node = state.nodes.first { it.id == item.id }
-                                    if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                     NodeLine(
                                         title = node.name,
                                         subtitle = "${node.protocol} · ${node.endpoint}",
@@ -164,10 +218,30 @@ fun NodeScreen(
 }
 
 @Composable
+private fun CompactActionButton(label: String, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.height(36.dp),
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
 private fun sortCaption(sort: String): String = when (sort) {
-    NodeCatalog.SORT_LATENCY -> tx("排序 · 延迟", "Sort · latency")
-    NodeCatalog.SORT_FAVORITE -> tx("排序 · 收藏", "Sort · saved")
-    else -> tx("排序 · 名称", "Sort · name")
+    NodeCatalog.SORT_LATENCY -> tx("延迟优先", "Latency")
+    NodeCatalog.SORT_FAVORITE -> tx("收藏优先", "Saved")
+    else -> tx("名称排序", "Name")
 }
 
 @Composable
@@ -176,12 +250,12 @@ private fun AutoSelectCard(selected: Boolean, subtitle: String, onClick: () -> U
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLowest,
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f) else MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.3f) else MaterialTheme.colorScheme.outlineVariant),
     ) {
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             RadioMark(selected)
-            Column(Modifier.padding(start = 12.dp)) {
+            Column(Modifier.padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(tx("自动选择", "Auto select"), style = MaterialTheme.typography.titleMedium)
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -206,48 +280,71 @@ private fun NodeLine(
     onPin: () -> Unit,
     onShare: () -> Unit,
 ) {
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLowest)
+            .height(IntrinsicSize.Min)
+            .background(
+                if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                else MaterialTheme.colorScheme.surfaceContainerLowest,
+            )
             .clickable(onClick = onClick)
-            .semantics { contentDescription = title }
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .semantics { contentDescription = title },
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            RadioMark(selected)
-            Surface(
-                modifier = Modifier.padding(start = 10.dp),
-                shape = MaterialTheme.shapes.extraSmall,
-                color = MaterialTheme.colorScheme.surfaceVariant,
+        Box(
+            Modifier
+                .width(3.dp)
+                .fillMaxHeight()
+                .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent),
+        )
+        Column(
+            modifier = Modifier.weight(1f).padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 4.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                RadioMark(selected)
+                Surface(
+                    modifier = Modifier.padding(start = 12.dp),
+                    shape = MaterialTheme.shapes.extraSmall,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                ) {
+                    Text(
+                        region.take(2).uppercase().ifBlank { "·" },
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                        style = HangxianMono,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(title, style = MaterialTheme.typography.titleMedium)
+                    Text(subtitle, style = HangxianMono, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (latency.isNotEmpty()) LatencyBadge(latency, latencyMs, timedOut)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text(
-                    region.take(2).uppercase().ifBlank { "·" },
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            if (latency.isNotEmpty()) LatencyBadge(latency, latencyMs, timedOut)
-        }
-        Row(modifier = Modifier.fillMaxWidth().padding(start = 34.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            TextButton(onClick = onPin, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
-                Text(if (pinned) tx("已置顶", "Pinned") else tx("置顶", "Pin"))
-            }
-            TextButton(onClick = onFavorite, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
-                Text(if (favorite) tx("已收藏", "Saved") else tx("收藏", "Save"))
-            }
-            TextButton(onClick = onEdit, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
-                Text(tx("编辑", "Edit"))
-            }
-            TextButton(onClick = onShare, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
-                Text(tx("分享二维码", "Share QR"))
+                NodeAction(if (pinned) tx("已置顶", "Pinned") else tx("置顶", "Pin"), pinned, onPin)
+                NodeAction(if (favorite) tx("已收藏", "Saved") else tx("收藏", "Save"), favorite, onFavorite)
+                NodeAction(tx("编辑", "Edit"), false, onEdit)
+                NodeAction(tx("分享二维码", "Share QR"), false, onShare)
             }
         }
+    }
+}
+
+@Composable
+private fun NodeAction(label: String, highlighted: Boolean, onClick: () -> Unit) {
+    TextButton(
+        onClick = onClick,
+        modifier = Modifier.heightIn(min = 32.dp),
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -255,7 +352,7 @@ private fun NodeLine(
 private fun RadioMark(selected: Boolean) {
     Box(
         modifier = Modifier
-            .size(20.dp)
+            .size(18.dp)
             .clip(CircleShape)
             .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLowest),
         contentAlignment = Alignment.Center,
@@ -263,20 +360,20 @@ private fun RadioMark(selected: Boolean) {
         if (!selected) {
             Box(
                 Modifier
-                    .size(20.dp)
+                    .size(18.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.outlineVariant),
+                    .background(MaterialTheme.colorScheme.outline),
             )
             Box(
                 Modifier
-                    .size(16.dp)
+                    .size(14.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.surfaceContainerLowest),
             )
         } else {
             Box(
                 Modifier
-                    .size(8.dp)
+                    .size(7.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.onPrimary),
             )

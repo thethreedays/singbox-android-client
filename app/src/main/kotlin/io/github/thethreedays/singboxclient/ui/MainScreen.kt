@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -265,18 +266,21 @@ internal fun TabBar(selected: Int, onSelect: (Int) -> Unit) {
 
 @Composable
 internal fun TabRail(selected: Int, onSelect: (Int) -> Unit) {
-    Column(
-        modifier = Modifier
-            .width(88.dp)
-            .fillMaxHeight()
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
-            .padding(vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Tab.entries.forEachIndexed { index, item ->
-            TabItem(item, selected == index) { onSelect(index) }
+    Row(Modifier.fillMaxHeight()) {
+        Column(
+            modifier = Modifier
+                .width(84.dp)
+                .fillMaxHeight()
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                .padding(vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Tab.entries.forEachIndexed { index, item ->
+                TabItem(item, selected == index) { onSelect(index) }
+            }
         }
+        VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
 }
 
@@ -285,19 +289,20 @@ private fun TabItem(tab: Tab, selected: Boolean, onClick: () -> Unit) {
     val tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
     Column(
         modifier = Modifier
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+            .padding(horizontal = 8.dp, vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(8.dp))
                 .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
-                .padding(horizontal = 14.dp, vertical = 6.dp),
+                .padding(horizontal = 12.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(tabIcon(tab), contentDescription = tabLabel(tab), tint = tint, modifier = Modifier.size(22.dp))
+            Icon(tabIcon(tab), contentDescription = tabLabel(tab), tint = tint, modifier = Modifier.size(20.dp))
         }
         Text(tabLabel(tab), style = MaterialTheme.typography.labelSmall, color = tint)
     }

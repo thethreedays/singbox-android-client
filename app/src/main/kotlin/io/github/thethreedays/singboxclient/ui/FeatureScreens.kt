@@ -2,6 +2,7 @@ package io.github.thethreedays.singboxclient.ui
 
 import android.content.Intent
 import androidx.fragment.app.FragmentActivity
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -16,6 +17,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -29,11 +31,13 @@ import androidx.compose.runtime.setValue
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -196,7 +200,7 @@ private fun SpeedCard(sample: TrafficSample) {
             Text(tx("累计", "Total"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(
                 "↑ ${formatBytes(sample.upTotal)}     ↓ ${formatBytes(sample.downTotal)}",
-                style = MaterialTheme.typography.bodyMedium,
+                style = HangxianMonoMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -209,10 +213,17 @@ private fun SpeedFigure(label: String, value: String, modifier: Modifier) {
         modifier = modifier,
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(value, style = MaterialTheme.typography.headlineSmall)
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                value,
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontFeatureSettings = "tnum",
+                ),
+            )
         }
     }
 }
@@ -256,29 +267,45 @@ private fun ConnectionRow(
 
 @Composable
 private fun SpeedSparkline(points: List<TrafficChart.SpeedPoint>) {
-    val upColor = Mist.Pine
-    val downColor = Mist.Amber
-    GroupCard(contentPadding = PaddingValues(12.dp)) {
-        Text(phrase("实时速率"), style = MaterialTheme.typography.titleSmall)
-        Canvas(Modifier.fillMaxWidth().height(72.dp).padding(top = 8.dp)) {
+    val upColor = MaterialTheme.colorScheme.primary
+    val downColor = MaterialTheme.colorScheme.tertiary
+    val gridColor = MaterialTheme.colorScheme.outlineVariant
+    val peak = if (points.isEmpty()) 0L else TrafficChart.peak(points)
+    GroupCard(contentPadding = PaddingValues(16.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(phrase("实时速率"), style = MaterialTheme.typography.titleSmall)
+            Text(
+                tx("峰值 ${formatRate(peak)}", "Peak ${formatRate(peak)}"),
+                style = HangxianMono,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Canvas(Modifier.fillMaxWidth().height(84.dp).padding(top = 8.dp)) {
+            drawLine(gridColor, Offset(0f, 0f), Offset(size.width, 0f), strokeWidth = 1.dp.toPx())
+            drawLine(gridColor, Offset(0f, size.height / 2f), Offset(size.width, size.height / 2f), strokeWidth = 1.dp.toPx())
+            drawLine(gridColor, Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 1.dp.toPx())
             if (points.size < 2) return@Canvas
-            val peak = TrafficChart.peak(points).toFloat()
+            val max = TrafficChart.peak(points).toFloat().coerceAtLeast(1f)
             val step = size.width / (points.size - 1).coerceAtLeast(1)
             fun pathOf(value: (TrafficChart.SpeedPoint) -> Long): Path {
                 val path = Path()
                 points.forEachIndexed { index, point ->
                     val x = index * step
-                    val y = size.height - (value(point).toFloat() / peak) * size.height
+                    val y = size.height - (value(point).toFloat() / max) * size.height
                     if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
                 }
                 return path
             }
-            drawPath(pathOf { it.up }, upColor, style = Stroke(width = 3f, cap = StrokeCap.Round))
-            drawPath(pathOf { it.down }, downColor, style = Stroke(width = 3f, cap = StrokeCap.Round))
+            drawPath(pathOf { it.up }, upColor, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round))
+            drawPath(pathOf { it.down }, downColor, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round))
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(phrase("上行"), style = MaterialTheme.typography.bodySmall, color = Mist.Pine)
-            Text(phrase("下行"), style = MaterialTheme.typography.bodySmall, color = Mist.Amber)
+        Row(modifier = Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("— " + phrase("上行"), style = MaterialTheme.typography.labelSmall, color = upColor)
+            Text("— " + phrase("下行"), style = MaterialTheme.typography.labelSmall, color = downColor)
         }
     }
 }
@@ -288,19 +315,37 @@ private fun WeekBars(days: List<Pair<Long, Map<String, TrafficLedger.Counter>>>)
     val today = System.currentTimeMillis() / 86_400_000L
     val bars = TrafficChart.week(days, today)
     val peak = bars.maxOfOrNull { it.total }?.coerceAtLeast(1L) ?: 1L
-    val upColor = Mist.Pine
-    val downColor = Mist.Amber
-    GroupCard(contentPadding = PaddingValues(12.dp)) {
+    val upColor = MaterialTheme.colorScheme.primary
+    val downColor = MaterialTheme.colorScheme.tertiary
+    val gridColor = MaterialTheme.colorScheme.outlineVariant
+    GroupCard(contentPadding = PaddingValues(16.dp)) {
         Text(phrase("近 7 天"), style = MaterialTheme.typography.titleSmall)
-        Canvas(Modifier.fillMaxWidth().height(88.dp).padding(top = 8.dp)) {
+        Canvas(Modifier.fillMaxWidth().height(92.dp).padding(top = 8.dp)) {
+            drawLine(gridColor, Offset(0f, 0f), Offset(size.width, 0f), strokeWidth = 1.dp.toPx())
+            drawLine(gridColor, Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 1.dp.toPx())
             val slot = size.width / bars.size
+            val corner = CornerRadius(4.dp.toPx(), 4.dp.toPx())
             bars.forEachIndexed { index, bar ->
                 val width = slot * 0.28f
-                val upH = size.height * TrafficChart.barFraction(bar.up, peak)
-                val downH = size.height * TrafficChart.barFraction(bar.down, peak)
+                val upH = (size.height * TrafficChart.barFraction(bar.up, peak)).coerceAtLeast(0f)
+                val downH = (size.height * TrafficChart.barFraction(bar.down, peak)).coerceAtLeast(0f)
                 val left = index * slot + slot * 0.18f
-                drawRect(upColor, topLeft = Offset(left, size.height - upH), size = androidx.compose.ui.geometry.Size(width, upH))
-                drawRect(downColor, topLeft = Offset(left + width + 2f, size.height - downH), size = androidx.compose.ui.geometry.Size(width, downH))
+                if (upH > 0f) {
+                    drawRoundRect(
+                        upColor,
+                        topLeft = Offset(left, size.height - upH),
+                        size = androidx.compose.ui.geometry.Size(width, upH),
+                        cornerRadius = corner,
+                    )
+                }
+                if (downH > 0f) {
+                    drawRoundRect(
+                        downColor,
+                        topLeft = Offset(left + width + 2.dp.toPx(), size.height - downH),
+                        size = androidx.compose.ui.geometry.Size(width, downH),
+                        cornerRadius = corner,
+                    )
+                }
             }
         }
     }
@@ -313,20 +358,40 @@ internal fun HistorySection(
     modifier: Modifier = Modifier,
 ) {
     if (days.isEmpty()) return
+    val formatter = remember {
+        java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }
+    }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(tx("最近几天", "Recent days"), style = MaterialTheme.typography.titleMedium)
         GroupCard(contentPadding = PaddingValues(16.dp)) {
-            days.forEach { (day, amounts) ->
+            days.forEachIndexed { index, (day, amounts) ->
+                if (index > 0) HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                val dateLabel = formatter.format(java.util.Date(day * 86_400_000L))
                 val up = amounts.values.sumOf { it.up }
                 val down = amounts.values.sumOf { it.down }
-                Text("$day  ↑ ${formatBytes(up)}  ↓ ${formatBytes(down)}", style = MaterialTheme.typography.titleSmall)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(dateLabel, style = HangxianMonoMedium, color = MaterialTheme.colorScheme.onSurface)
+                    Text("↑ ${formatBytes(up)}  ↓ ${formatBytes(down)}", style = HangxianMono, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 amounts.entries.take(3).forEach { (id, amount) ->
                     val name = nodes.firstOrNull { it.id == id }?.name ?: tx("其他", "Other")
-                    Text(
-                        "  $name  ↑ ${formatBytes(amount.up)} ↓ ${formatBytes(amount.down)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 8.dp, top = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            "↑ ${formatBytes(amount.up)}  ↓ ${formatBytes(amount.down)}",
+                            style = HangxianMono,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
@@ -403,15 +468,16 @@ internal fun LogPage(
             LazyColumn(verticalArrangement = Arrangement.spacedBy(0.dp)) {
                 items(shown, key = { it.id }) { record ->
                     Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.Top,
                     ) {
                         LevelBadge(record.level.name)
-                        Column(Modifier.padding(start = 10.dp)) {
+                        Column(Modifier.padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(record.source, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(record.message, style = MaterialTheme.typography.bodySmall)
+                            Text(record.message, style = HangxianMono, color = MaterialTheme.colorScheme.onSurface)
                         }
                     }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
             }
         }

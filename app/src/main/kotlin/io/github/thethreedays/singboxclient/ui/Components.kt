@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
@@ -40,6 +41,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,14 +53,16 @@ internal data class ToggleSpec(
     val onCheckedChange: (Boolean) -> Unit,
 )
 
-private val Pill = RoundedCornerShape(50)
+private val ControlShape = RoundedCornerShape(10.dp)
+private val CompactShape = RoundedCornerShape(8.dp)
+private val InnerShape = RoundedCornerShape(6.dp)
 
 @Composable
 internal fun BackButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
         onClick = onClick,
         modifier = modifier.height(36.dp),
-        shape = Pill,
+        shape = CompactShape,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
@@ -83,18 +87,18 @@ internal fun PrimaryButton(
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.fillMaxWidth().height(48.dp),
-        shape = Pill,
+        modifier = modifier.fillMaxWidth().height(46.dp),
+        shape = ControlShape,
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp),
         elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp, disabledElevation = 0.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary,
         ),
-    ) { Text(text, style = MaterialTheme.typography.titleMedium) }
+    ) { Text(text, style = MaterialTheme.typography.titleSmall) }
 }
 
-/** 次要动作用雾绿胶囊，不和这一屏唯一的墨绿主按钮抢。 */
+/** 次要动作用低饱和度容器与轻描边，避免与主按钮竞争焦点。 */
 @Composable
 internal fun TonalButton(
     text: String,
@@ -106,9 +110,10 @@ internal fun TonalButton(
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.then(if (fillMaxWidth) Modifier.fillMaxWidth() else Modifier).height(48.dp),
-        shape = Pill,
+        modifier = modifier.then(if (fillMaxWidth) Modifier.fillMaxWidth() else Modifier).height(46.dp),
+        shape = ControlShape,
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = if (enabled) 0.18f else 0f)),
         elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp, disabledElevation = 0.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = MaterialTheme.colorScheme.primaryContainer,
@@ -129,8 +134,8 @@ internal fun QuietButton(
     Surface(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.fillMaxWidth().height(48.dp),
-        shape = Pill,
+        modifier = modifier.fillMaxWidth().height(46.dp),
+        shape = ControlShape,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
@@ -140,7 +145,7 @@ internal fun QuietButton(
     }
 }
 
-/** 破坏性操作用描边，避免和页面上的主按钮抢同一个实心色。 */
+/** 破坏性操作使用描边样式，保持层级克制。 */
 @Composable
 internal fun DangerButton(
     text: String,
@@ -149,11 +154,11 @@ internal fun DangerButton(
 ) {
     OutlinedButton(
         onClick = onClick,
-        modifier = modifier.fillMaxWidth().height(48.dp),
-        shape = Pill,
+        modifier = modifier.fillMaxWidth().height(46.dp),
+        shape = ControlShape,
         colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
-    ) { Text(text) }
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+    ) { Text(text, style = MaterialTheme.typography.titleSmall) }
 }
 
 @Composable
@@ -209,14 +214,18 @@ internal fun Notice(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
         color = if (quiet) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.primaryContainer,
+        border = BorderStroke(
+            1.dp,
+            if (quiet) MaterialTheme.colorScheme.outlineVariant else MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+        ),
     ) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.Top) {
             if (icon != null) {
                 Icon(
                     icon,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(top = 2.dp, end = 10.dp).size(18.dp),
+                    tint = if (quiet) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(top = 2.dp, end = 12.dp).size(18.dp),
                 )
             }
             Text(
@@ -247,18 +256,18 @@ internal fun InputField(
         label = { Text(label) },
         singleLine = singleLine,
         minLines = if (singleLine) 1 else minLines,
-        shape = MaterialTheme.shapes.large,
+        shape = ControlShape,
         visualTransformation = visualTransformation,
         keyboardOptions = keyboardOptions,
         leadingIcon = leadingIcon?.let { icon ->
-            { Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+            { Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp)) }
         },
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = MaterialTheme.colorScheme.primary,
             unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
             focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
             unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-            focusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            focusedLabelColor = MaterialTheme.colorScheme.primary,
             unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
         ),
     )
@@ -276,7 +285,7 @@ internal fun HangxianSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit
             checkedBorderColor = MaterialTheme.colorScheme.primary,
             uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
             uncheckedThumbColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-            uncheckedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+            uncheckedBorderColor = MaterialTheme.colorScheme.outline,
         ),
     )
 }
@@ -292,7 +301,7 @@ internal fun ToggleRow(
         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             if (detail.isNotBlank()) {
                 Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -313,8 +322,7 @@ internal fun ToggleCard(rows: List<ToggleSpec>, modifier: Modifier = Modifier) {
 }
 
 /**
- * 互斥选项做成一条雾绿轨道，选中的是浅色胶囊。
- * 不再用 Material 分段条的描边方块，避免一排高对比边框。
+ * 互斥选项采用内嵌圆角分段控件（外 10dp、内边距 4dp、内块 6dp）。
  */
 @Composable
 internal fun SegmentedChoices(
@@ -323,31 +331,35 @@ internal fun SegmentedChoices(
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(Pill)
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = ControlShape,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
-        options.forEach { (value, label) ->
-            val active = selected == value
-            Surface(
-                onClick = { onSelect(value) },
-                modifier = Modifier.weight(1f).height(36.dp),
-                shape = Pill,
-                color = if (active) MaterialTheme.colorScheme.surfaceContainerLowest else Color.Transparent,
-                shadowElevation = 0.dp,
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(
-                        label,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            options.forEach { (value, label) ->
+                val active = selected == value
+                Surface(
+                    onClick = { onSelect(value) },
+                    modifier = Modifier.weight(1f).height(36.dp),
+                    shape = InnerShape,
+                    color = if (active) MaterialTheme.colorScheme.surfaceContainerLowest else Color.Transparent,
+                    border = if (active) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+                    shadowElevation = 0.dp,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            label,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
@@ -358,17 +370,17 @@ internal fun SegmentedChoices(
 internal fun SoftChip(label: String, selected: Boolean, onClick: () -> Unit) {
     val background = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLowest
     val foreground = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
-    val border = if (selected) Color.Transparent else MaterialTheme.colorScheme.outlineVariant
+    val border = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.25f) else MaterialTheme.colorScheme.outlineVariant
     Surface(
         onClick = onClick,
-        shape = Pill,
+        shape = CompactShape,
         color = background,
         contentColor = foreground,
         border = BorderStroke(1.dp, border),
     ) {
         Text(
             label,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             style = MaterialTheme.typography.labelLarge,
         )
     }
@@ -396,7 +408,7 @@ internal fun ChoiceFlow(
 internal fun StatusPill(text: String, connected: Boolean, modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier,
-        shape = Pill,
+        shape = CompactShape,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
@@ -408,7 +420,7 @@ internal fun StatusPill(text: String, connected: Boolean, modifier: Modifier = M
             Box(
                 Modifier
                     .size(7.dp)
-                    .clip(Pill)
+                    .clip(CircleShape)
                     .background(if (connected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline),
             )
             Text(text, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -422,20 +434,23 @@ internal fun LatencyBadge(label: String, ms: Double?, timedOut: Boolean = false,
     val background = when (tier) {
         io.github.thethreedays.singboxclient.core.LatencyTier.Unknown -> MaterialTheme.colorScheme.surfaceVariant
         io.github.thethreedays.singboxclient.core.LatencyTier.Good -> MaterialTheme.colorScheme.primaryContainer
-        io.github.thethreedays.singboxclient.core.LatencyTier.Fair -> androidx.compose.ui.graphics.Color(0xFFFFE0B2)
+        io.github.thethreedays.singboxclient.core.LatencyTier.Fair -> MaterialTheme.colorScheme.tertiaryContainer
         io.github.thethreedays.singboxclient.core.LatencyTier.Bad -> MaterialTheme.colorScheme.errorContainer
     }
     val foreground = when (tier) {
         io.github.thethreedays.singboxclient.core.LatencyTier.Unknown -> MaterialTheme.colorScheme.onSurfaceVariant
         io.github.thethreedays.singboxclient.core.LatencyTier.Good -> MaterialTheme.colorScheme.primary
-        io.github.thethreedays.singboxclient.core.LatencyTier.Fair -> androidx.compose.ui.graphics.Color(0xFF8A4B08)
+        io.github.thethreedays.singboxclient.core.LatencyTier.Fair -> MaterialTheme.colorScheme.onTertiaryContainer
         io.github.thethreedays.singboxclient.core.LatencyTier.Bad -> MaterialTheme.colorScheme.error
     }
-    Surface(modifier = modifier, shape = Pill, color = background) {
+    Surface(modifier = modifier, shape = InnerShape, color = background) {
         Text(
             label,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontFamily = FontFamily.Monospace,
+                fontFeatureSettings = "tnum",
+            ),
             color = foreground,
         )
     }
@@ -444,21 +459,25 @@ internal fun LatencyBadge(label: String, ms: Double?, timedOut: Boolean = false,
 @Composable
 internal fun LevelBadge(level: String, modifier: Modifier = Modifier) {
     val (background, foreground) = when (level) {
-        "WARN", "ERROR" -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.tertiary
+        "ERROR" -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.error
+        "WARN" -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
         "DEBUG" -> MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
         else -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.primary
     }
-    Surface(modifier = modifier, shape = Pill, color = background) {
+    Surface(modifier = modifier, shape = InnerShape, color = background) {
         Text(
             level,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = FontFamily.Monospace,
+                fontFeatureSettings = "tnum",
+            ),
             color = foreground,
         )
     }
 }
 
-/** 同一类入口收进一张卡片。行高至少 44dp，方便扫读和点按。 */
+/** 同一类入口收进一张卡片，最小行高 48dp。 */
 @Composable
 internal fun MenuGroup(items: List<Pair<String, () -> Unit>>, modifier: Modifier = Modifier) {
     GroupCard(modifier) {
@@ -467,9 +486,9 @@ internal fun MenuGroup(items: List<Pair<String, () -> Unit>>, modifier: Modifier
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 44.dp)
+                    .heightIn(min = 48.dp)
                     .clickable(role = Role.Button, onClick = action)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))

@@ -90,19 +90,20 @@ internal fun OnboardingPage(onDone: () -> Unit) {
 @Composable
 private fun OnboardingMark() {
     val color = MaterialTheme.colorScheme.primary
-    Box(Modifier.size(212.dp), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(212.dp)) {
-            val radius = size.minDimension / 2f
-            drawCircle(color = Mist.MistGreen.copy(alpha = 0.70f), radius = radius * 0.98f)
-            drawCircle(color = Mist.MistGreen, radius = radius * 0.78f)
-            drawCircle(color = color.copy(alpha = 0.16f), radius = radius * 0.78f, style = Stroke(width = 1.6.dp.toPx()))
-            drawCircle(color = Mist.MistGreen, radius = radius * 0.58f)
+    val container = MaterialTheme.colorScheme.primaryContainer
+    val hairline = MaterialTheme.colorScheme.outlineVariant
+    Box(Modifier.size(188.dp), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(188.dp)) {
+            val radius = size.minDimension / 2f - 2.dp.toPx()
+            drawCircle(color = hairline, radius = radius, style = Stroke(width = 1.dp.toPx()))
+            drawCircle(color = container, radius = radius * 0.78f)
+            drawCircle(color = color.copy(alpha = 0.25f), radius = radius * 0.78f, style = Stroke(width = 1.2.dp.toPx()))
         }
         Surface(
             modifier = Modifier.size(88.dp),
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surfaceContainerLowest,
-            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            border = androidx.compose.foundation.BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline),
         ) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Icon(HangxianIcons.Lock, contentDescription = null, tint = color, modifier = Modifier.size(28.dp))
@@ -118,8 +119,8 @@ private fun StepDots(step: Int) {
             val active = index == step
             Box(
                 Modifier
-                    .size(width = if (active) 22.dp else 8.dp, height = 8.dp)
-                    .clip(RoundedCornerShape(50))
+                    .size(width = if (active) 20.dp else 8.dp, height = 4.dp)
+                    .clip(RoundedCornerShape(4.dp))
                     .background(if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
             )
         }

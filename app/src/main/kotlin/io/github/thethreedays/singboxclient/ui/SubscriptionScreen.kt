@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -20,6 +21,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.thethreedays.singboxclient.session.SessionController
@@ -118,11 +120,17 @@ internal fun SubscriptionPage(
                                 val progress = (item.usedBytes.toFloat() / item.totalBytes.toFloat()).coerceIn(0f, 1f)
                                 androidx.compose.material3.LinearProgressIndicator(
                                     progress = { progress },
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp)
+                                        .height(6.dp)
+                                        .clip(MaterialTheme.shapes.extraSmall),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
                                 )
                                 Text(
                                     tx("已用 ${formatBytes(item.usedBytes)} / ${formatBytes(item.totalBytes)}", "Used ${formatBytes(item.usedBytes)} / ${formatBytes(item.totalBytes)}"),
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = HangxianMono,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
@@ -131,7 +139,7 @@ internal fun SubscriptionPage(
                                 val date = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(expire * 1000))
                                 Text(
                                     tx("到期 $date · 剩余 ${days ?: 0} 天", "Expires $date · ${days ?: 0} days left"),
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = HangxianMono,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
