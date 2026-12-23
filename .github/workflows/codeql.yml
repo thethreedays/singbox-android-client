@@ -17,10 +17,10 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
-      - uses: github/codeql-action/init@v3
+      - uses: github/codeql-action/init@v4
         with:
           languages: java-kotlin
       - name: Compile the JVM modules
         # Maven Central 偶发 429，Gradle 拉依赖会在分析开始前失败，所以失败后再跑一次。
         run: ./gradlew :core-api:test :subscription:test --stacktrace || ./gradlew :core-api:test :subscription:test --stacktrace
-      - uses: github/codeql-action/analyze@v3
+      - uses: github/codeql-action/analyze@v4
