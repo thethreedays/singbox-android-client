@@ -23,8 +23,8 @@ object LatencyEndpoint {
         if (trimmed.any { it.isWhitespace() || it == '@' }) return false
         val uri = runCatching { URI(trimmed) }.getOrNull() ?: return false
         if (uri.scheme != "https") return false
-        val host = uri.host ?: return false
-        if (host.isBlank() || host.equals("localhost", ignoreCase = true) || host == "127.0.0.1") return false
+        val host = uri.host?.trim()?.removePrefix("[")?.removeSuffix("]") ?: return false
+        if (host.isBlank() || host.equals("localhost", ignoreCase = true) || host == "127.0.0.1" || host == "::1") return false
         return uri.userInfo == null
     }
 }

@@ -27,6 +27,10 @@ object NodeDedup {
         node.alterId.toString(),
         node.obfs.orEmpty(),
         node.obfsPassword.orEmpty(),
+        node.maxEarlyData?.toString().orEmpty(),
+        node.echEnabled.toString(),
+        node.echQueryServerName.orEmpty(),
+        node.tlsFragment.toString(),
     ).joinToString("\u001f")
 
     /** 去掉重复节点，并把选中、收藏、置顶、链路和策略组里的旧 id 改到留下的那个。 */

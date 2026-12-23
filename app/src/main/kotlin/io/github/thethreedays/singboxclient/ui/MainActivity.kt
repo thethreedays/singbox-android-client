@@ -39,7 +39,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        deliverShare(session, intent)
+        if (savedInstanceState == null) deliverShare(session, intent)
         val composeView = ComposeView(this).apply {
             setViewTreeLifecycleOwner(this@MainActivity)
             setViewTreeSavedStateRegistryOwner(this@MainActivity)

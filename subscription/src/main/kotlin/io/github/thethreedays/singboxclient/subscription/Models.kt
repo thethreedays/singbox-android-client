@@ -40,7 +40,7 @@ data class ProxyNode(
     val tls: Boolean = false,
     /** 分享链接要求跳过证书校验。生成配置时仍然拒绝，见 [ConfigGenerator]。 */
     val insecureRequested: Boolean = false,
-    /** Reality 公钥。有它就写 reality，不再套 uTLS。 */
+    /** Reality 公钥。sing-box 1.14 要求 Reality 客户端必须同时开启 uTLS。 */
     val realityPublicKey: String? = null,
     val realityShortId: String? = null,
     /** 单个节点自己的指纹。空则用配置里的全局选择。 */
@@ -60,6 +60,14 @@ data class ProxyNode(
     val obfs: String? = null,
     /** Hysteria2 混淆密码。只跟节点走，不写进 toString。 */
     val obfsPassword: String? = null,
+    /** WebSocket 0-RTT early data（例如 EdgeTunnel 的 ?ed=2560）。 */
+    val maxEarlyData: Int? = null,
+    val earlyDataHeaderName: String? = null,
+    /** 节点自带的 ECH 参数（例如 cloudflare-ech.com+https://...）。 */
+    val echEnabled: Boolean = false,
+    val echQueryServerName: String? = null,
+    /** 节点级 TLS 分片标记。 */
+    val tlsFragment: Boolean = false,
 ) {
     /** 给 sing-box 用的出站标签。取哈希前缀，日志里出现标签时看不出密码。 */
     val tag: String get() = "n-" + id.take(16)
@@ -148,6 +156,8 @@ data class UserSettings(
      * 只接受 https:// 与 tls://，明文 DNS 在写入前就会被拒绝。
      */
     val dnsUpstream: String = DnsUpstream.CLOUDFLARE,
+    /** TUN MTU。默认 9000 与官方 Android 一致，弱网或特定 OEM 内核可下调至 1400/1500。 */
+    val tunMtu: Int = 9000,
 )
 
 @Serializable

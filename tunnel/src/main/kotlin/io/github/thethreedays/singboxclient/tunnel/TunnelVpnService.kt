@@ -39,15 +39,28 @@ class TunnelVpnService : VpnService() {
     private var startJob: Job? = null
     private var stopJob: Job? = null
     private val engineLock = Any()
+    @Volatile
     private var engine: BoxEngine? = null
     private var speedJob: Job? = null
     private var speedText = "航道正在保护网络连接"
+    private var lastPostedText = ""
+    private var channelCreated = false
+    private val stopPendingIntent: PendingIntent by lazy {
+        PendingIntent.getService(
+            this,
+            1,
+            Intent(this, TunnelVpnService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             stopTunnel()
             return START_NOT_STICKY
         }
+        // startForegroundService 路径（含 ACTION_RECOVER）必须调用 startInForeground。
+        startInForeground()
         if (intent?.action == ACTION_RECOVER && engine != null) {
             // 换了物理网络之后，旧连接的路径已经失效。停掉再拉起来，比重置每一条连接便宜，也更干净。
             startJob?.cancel()
@@ -57,7 +70,6 @@ class TunnelVpnService : VpnService() {
             }
             return START_STICKY
         }
-        startInForeground()
         if (startJob?.isActive == true) return START_STICKY
         startJob = scope.launch { runEngine() }
         // 进程被系统杀掉后尽量拉起来，缩短“始终开启的 VPN”中间没有隧道的窗口。
@@ -74,10 +86,9 @@ class TunnelVpnService : VpnService() {
         startJob?.cancel()
         val stopping = stopJob
         if (stopping?.isActive == true) {
-            // 断开已经在停核心。等它停完再拆服务，避免取消把 closeService 掐掉。
-            runBlocking { stopping.join() }
+            runBlocking { kotlinx.coroutines.withTimeoutOrNull(3_000) { stopping.join() } }
         } else {
-            runBlocking(Dispatchers.IO) { releaseEngine() }
+            runBlocking(Dispatchers.IO) { kotlinx.coroutines.withTimeoutOrNull(3_000) { releaseEngine() } }
         }
         scope.cancel()
         establisher?.close()
@@ -116,13 +127,15 @@ class TunnelVpnService : VpnService() {
             TunnelRuntime.state.value = EngineState(EngineStatus.Stopped, missing.message)
             stopSelf()
         } catch (error: Exception) {
-            TunnelRuntime.state.value = EngineState(EngineStatus.Stopped, "连接失败")
-            bridge.onLog(error.message ?: "connect failed")
+            val detail = io.github.thethreedays.singboxclient.core.LogRedactor.redact(error.message ?: "连接失败")
+            TunnelRuntime.state.value = EngineState(EngineStatus.Stopped, detail.take(120))
+            bridge.onLog(detail)
             stopSelf()
         }
     }
 
     private fun stopTunnel() {
+        startJob?.cancel()
         if (stopJob?.isActive == true) return
         stopJob = scope.launch {
             // NonCancellable：onDestroy 取消作用域时，已经开始的 closeService 仍要跑完。
@@ -153,29 +166,40 @@ class TunnelVpnService : VpnService() {
     }
 
     private fun updateSpeed(upBytesPerSec: Long, downBytesPerSec: Long) {
-        speedText = "上行 ${upBytesPerSec / 1024} KiB/s · 下行 ${downBytesPerSec / 1024} KiB/s"
-        startInForeground()
+        val power = getSystemService(android.os.PowerManager::class.java)
+        if (power != null && !power.isInteractive) return
+        val next = "上行 ${upBytesPerSec / 1024} KiB/s · 下行 ${downBytesPerSec / 1024} KiB/s"
+        if (next == lastPostedText) return
+        speedText = next
+        lastPostedText = next
+        val manager = getSystemService(NotificationManager::class.java)
+        ensureChannel(manager)
+        manager.notify(NOTIFICATION_ID, buildNotification())
     }
 
-    private fun startInForeground() {
-        val manager = getSystemService(NotificationManager::class.java)
+    private fun ensureChannel(manager: NotificationManager) {
+        if (channelCreated) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(CHANNEL_ID, "隧道", NotificationManager.IMPORTANCE_LOW)
             manager.createNotificationChannel(channel)
         }
-        val stop = PendingIntent.getService(
-            this,
-            1,
-            Intent(this, TunnelVpnService::class.java).setAction(ACTION_STOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+        channelCreated = true
+    }
+
+    private fun buildNotification(): android.app.Notification =
+        NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("航道")
             .setContentText(speedText)
             .setSmallIcon(android.R.drawable.ic_lock_lock)
             .setOngoing(true)
-            .addAction(0, "断开", stop)
+            .addAction(0, "断开", stopPendingIntent)
             .build()
+
+    private fun startInForeground() {
+        val manager = getSystemService(NotificationManager::class.java)
+        ensureChannel(manager)
+        lastPostedText = speedText
+        val notification = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {

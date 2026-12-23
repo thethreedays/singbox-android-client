@@ -21,7 +21,7 @@ object ShareLinkEncoder {
     fun encode(node: ProxyNode, hideName: Boolean = false): String? {
         if (blockedReason(node) != null) return null
         val label = if (hideName) HIDDEN_NAME else node.name
-        val name = URLEncoder.encode(label, Charsets.UTF_8)
+        val name = encodeComponent(label)
         return when (node.protocol) {
             Protocols.VLESS -> standard("vless", node, name, uuid = true)
             Protocols.TROJAN -> standard("trojan", node, name, uuid = false)
@@ -34,14 +34,14 @@ object ShareLinkEncoder {
     }
 
     private fun standard(scheme: String, node: ProxyNode, name: String, uuid: Boolean): String {
-        val user = URLEncoder.encode(node.secret, Charsets.UTF_8)
+        val user = encodeComponent(node.secret)
         return "$scheme://$user@${host(node)}:${node.port}?${query(node, uuid)}#$name"
     }
 
     private fun tuic(node: ProxyNode, name: String): String {
         // 解析器要求 uuid:password。冒号留在中间，密码里的特殊字符单独编码。
-        val uuid = URLEncoder.encode(node.secret.substringBefore(':'), Charsets.UTF_8)
-        val password = URLEncoder.encode(node.secret.substringAfter(':', ""), Charsets.UTF_8)
+        val uuid = encodeComponent(node.secret.substringBefore(':'))
+        val password = encodeComponent(node.secret.substringAfter(':', ""))
         return "tuic://$uuid:$password@${host(node)}:${node.port}?${query(node)}#$name"
     }
 
@@ -64,9 +64,12 @@ object ShareLinkEncoder {
             put("net", node.network ?: "tcp")
             put("type", "none")
             node.host?.let { put("host", it) }
-            node.path?.let { put("path", it) }
+            pathWithEd(node)?.let { put("path", it) }
             if (node.tls) put("tls", "tls")
             node.sni?.let { put("sni", it) }
+            node.alpn?.let { put("alpn", it) }
+            node.clientFingerprint?.let { put("fp", it) }
+            if (node.echEnabled) put("ech", node.echQueryServerName ?: "1")
         }.toString()
         val payload = Base64.getEncoder().encodeToString(json.toByteArray(Charsets.UTF_8))
         return "vmess://$payload"
@@ -87,11 +90,13 @@ object ShareLinkEncoder {
         }
         node.sni?.let { parts["sni"] = it }
         node.network?.let { parts["type"] = it }
-        node.path?.let { parts["path"] = it }
+        pathWithEd(node)?.let { parts["path"] = it }
         node.host?.let { parts["host"] = it }
         node.flow?.let { parts["flow"] = it }
         node.alpn?.let { parts["alpn"] = it }
         node.clientFingerprint?.let { parts["fp"] = it }
+        if (node.echEnabled) parts["ech"] = node.echQueryServerName ?: "1"
+        if (node.tlsFragment) parts["fragment"] = "1"
         node.congestion?.let { parts["congestion_control"] = it }
         node.hopPorts?.let { parts["mport"] = it }
         node.obfs?.let { parts["obfs"] = it }
@@ -100,7 +105,18 @@ object ShareLinkEncoder {
         if (node.insecureRequested) parts["insecure"] = "1"
         if (!vless && parts.isEmpty()) return ""
         return parts.entries.joinToString("&") { (key, value) ->
-            "$key=${URLEncoder.encode(value, Charsets.UTF_8)}"
+            "$key=${encodeComponent(value)}"
         }
+    }
+
+    private fun encodeComponent(value: String): String =
+        URLEncoder.encode(value, Charsets.UTF_8).replace("+", "%20")
+
+    private fun pathWithEd(node: ProxyNode): String? {
+        val base = node.path ?: node.maxEarlyData?.let { "/" } ?: return null
+        val ed = node.maxEarlyData ?: return base
+        if (ed <= 0 || base.contains("ed=")) return base
+        val sep = if ('?' in base) '&' else '?'
+        return "$base${sep}ed=$ed"
     }
 }

@@ -21,9 +21,10 @@ internal object SingBoxJsonParser {
         val element = json.parseToJsonElement(text)
         val outbounds = when (element) {
             is JsonArray -> element
-            is JsonObject -> element["outbounds"]?.jsonArray ?: return ParseResult(emptyList(), 0)
+            is JsonObject -> element["outbounds"]?.jsonArray ?: JsonArray(emptyList())
             else -> return ParseResult(emptyList(), 0)
         }
+        val endpoints = (element as? JsonObject)?.get("endpoints") as? JsonArray ?: JsonArray(emptyList())
         val nodes = LinkedHashMap<String, ProxyNode>()
         var skipped = 0
         val reasons = LinkedHashSet<String>()
@@ -47,7 +48,31 @@ internal object SingBoxJsonParser {
                 nodes.putIfAbsent(node.id, node)
             }
         }
+        for (item in endpoints) {
+            val obj = item as? JsonObject ?: continue
+            val node = endpointToNode(obj, factory)
+            if (node != null) nodes.putIfAbsent(node.id, node)
+        }
         return ParseResult(nodes.values.toList(), skipped, reasons.toList())
+    }
+
+    private fun endpointToNode(obj: JsonObject, factory: NodeFactory): ProxyNode? {
+        if (obj.string("type")?.lowercase() != Protocols.WIREGUARD) return null
+        val peer = (obj["peers"] as? JsonArray)?.firstOrNull() as? JsonObject ?: return null
+        val server = peer.string("address") ?: return null
+        val port = peer.int("port") ?: 51820
+        val privateKey = obj.string("private_key") ?: return null
+        val addr = (obj["address"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }?.joinToString(",")
+        return factory.create(
+            name = obj.string("tag").orEmpty(),
+            protocol = Protocols.WIREGUARD,
+            server = server,
+            port = port,
+            secret = privateKey,
+            localAddress = addr,
+            peerPublicKey = peer.string("public_key"),
+            preSharedKey = peer.string("pre_shared_key"),
+        )
     }
 
     private fun toNode(obj: JsonObject, factory: NodeFactory): ProxyNode? {
@@ -66,6 +91,23 @@ internal object SingBoxJsonParser {
             }
             else -> obj.string("uuid")
         } ?: return null
+        val network = transport?.string("type")?.lowercase()
+        val rawPath = transport?.string("path") ?: transport?.string("service_name")
+        val (cleanPath, edFromPath, edHdrFromPath) = if (network == "ws") {
+            splitWsEarlyData(rawPath)
+        } else {
+            Triple(rawPath, null, null)
+        }
+        val maxEarlyData = transport?.int("max_early_data") ?: edFromPath
+        val earlyDataHeader = transport?.string("early_data_header_name") ?: edHdrFromPath
+        val host = when (val h = transport?.get("host")) {
+            is JsonPrimitive -> h.contentOrNull?.trim()?.ifBlank { null }
+            is JsonArray -> (h.firstOrNull() as? JsonPrimitive)?.contentOrNull?.trim()?.ifBlank { null }
+            else -> null
+        } ?: headerHost(transport)
+        val echObj = tls?.get("ech") as? JsonObject
+        val echEnabled = echObj?.boolean("enabled") == true
+        val echQsn = echObj?.string("query_server_name")
         return factory.create(
             name = obj.string("tag").orEmpty(),
             protocol = type,
@@ -73,9 +115,9 @@ internal object SingBoxJsonParser {
             port = obj.int("server_port") ?: return null,
             secret = secret,
             method = obj.string("method") ?: obj.string("security"),
-            network = transport?.string("type"),
-            path = transport?.string("path") ?: transport?.string("service_name"),
-            host = transport?.string("host") ?: headerHost(transport),
+            network = network,
+            path = cleanPath,
+            host = host,
             sni = tls?.string("server_name"),
             alpn = (tls?.get("alpn") as? JsonArray)?.joinToString(",") { it.jsonPrimitive.content },
             flow = obj.string("flow"),
@@ -89,6 +131,11 @@ internal object SingBoxJsonParser {
             alterId = obj.int("alter_id") ?: 0,
             obfs = obfs?.string("type") ?: obj.string("obfs"),
             obfsPassword = obfs?.string("password") ?: obj.string("obfs-password"),
+            maxEarlyData = maxEarlyData,
+            earlyDataHeaderName = earlyDataHeader,
+            echEnabled = echEnabled,
+            echQueryServerName = echQsn,
+            tlsFragment = tls?.boolean("fragment") == true,
         )
     }
 

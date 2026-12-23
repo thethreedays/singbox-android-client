@@ -37,6 +37,11 @@ internal class NodeFactory(
         alterId: Int = 0,
         obfs: String? = null,
         obfsPassword: String? = null,
+        maxEarlyData: Int? = null,
+        earlyDataHeaderName: String? = null,
+        echEnabled: Boolean = false,
+        echQueryServerName: String? = null,
+        tlsFragment: Boolean = false,
     ): ProxyNode? {
         if (protocol !in Protocols.PROXY) return null
         // 1.14 没有 xhttp。放进节点列表只会在连接时失败，导入时就拒绝。
@@ -59,6 +64,9 @@ internal class NodeFactory(
                 add(obfs)
                 add(obfsPassword)
             }
+            if (maxEarlyData != null && maxEarlyData > 0) add("ed=$maxEarlyData")
+            if (echEnabled) add("ech=${echQueryServerName.orEmpty()}")
+            if (tlsFragment) add("frag=1")
         }
         val id = if (extra.all { it.isNullOrBlank() } && safeAlterId == 0) {
             fingerprint(protocol, normalizedServer, port, secret, method, network, path, host, sni, alpn, flow, congestion, tls)
@@ -95,6 +103,11 @@ internal class NodeFactory(
             alterId = safeAlterId,
             obfs = obfs.blankToNull(),
             obfsPassword = obfsPassword.blankToNull(),
+            maxEarlyData = maxEarlyData?.takeIf { it > 0 }?.coerceAtMost(4096),
+            earlyDataHeaderName = earlyDataHeaderName.blankToNull(),
+            echEnabled = echEnabled,
+            echQueryServerName = echQueryServerName.blankToNull(),
+            tlsFragment = tlsFragment,
         )
     }
 

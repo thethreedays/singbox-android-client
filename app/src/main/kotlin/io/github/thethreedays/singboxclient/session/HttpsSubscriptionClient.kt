@@ -82,13 +82,17 @@ class HttpsSubscriptionClient {
     }
 
     /** 规则集是二进制，不能按字符串读。上限单独给定，和订阅正文的上限不是同一个数。 */
-    suspend fun fetchBytes(url: String, maxBytes: Int = CoreLimits.RULESET_MAX_BYTES): ByteArray =
+    suspend fun fetchBytes(
+        url: String,
+        maxBytes: Int = CoreLimits.RULESET_MAX_BYTES,
+        proxyPort: Int? = null,
+    ): ByteArray =
         withContext(Dispatchers.IO) {
             SubscriptionUrl.check(url)
             var current = url
             var redirects = 0
             while (redirects <= MAX_REDIRECTS) {
-                val connection = open(current, null)
+                val connection = open(current, proxyPort)
                 try {
                     connection.instanceFollowRedirects = false
                     connection.connectTimeout = 15_000

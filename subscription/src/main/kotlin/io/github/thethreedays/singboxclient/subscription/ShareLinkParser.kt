@@ -1,6 +1,5 @@
 package io.github.thethreedays.singboxclient.subscription
 
-import java.net.URLDecoder
 import java.util.Base64
 
 /**
@@ -60,21 +59,36 @@ internal object ShareLinkParser {
         if (secretIsUuid && secret.isBlank()) return null
         val query = parts.query
         val security = query["security"].orEmpty()
+        if (security.equals("reality", true) && query["pbk"].isNullOrBlank()) return null
         val tls = security.equals("tls", true) ||
             security.equals("reality", true) ||
-            query.containsKey("sni") ||
+            !query["sni"].isNullOrBlank() ||
             protocol == Protocols.HYSTERIA2 ||
             protocol == Protocols.TROJAN
+        val network = (query["type"] ?: query["network"])?.trim()?.lowercase()?.ifBlank { null }
+        val rawPath = Transports.pathOf(query)
+        val (cleanPath, maxEarlyData, earlyDataHeader) = if (network == "ws") {
+            splitWsEarlyData(rawPath)
+        } else {
+            Triple(rawPath, null, null)
+        }
+        var host = query["host"]?.trim()?.ifBlank { null }
+        var sni = (query["sni"] ?: query["peer"])?.trim()?.ifBlank { null }
+        if (network == "ws" || network == "httpupgrade") {
+            if (sni == null) sni = host
+            if (host == null) host = sni
+        }
+        val (echEnabled, echQueryServerName) = parseEchParam(query["ech"])
         return factory.create(
             name = parts.name,
             protocol = protocol,
             server = parts.host,
             port = parts.port,
             secret = secret,
-            network = query["type"] ?: query["network"],
-            path = Transports.pathOf(query),
-            host = query["host"],
-            sni = query["sni"] ?: query["peer"],
+            network = network,
+            path = cleanPath,
+            host = host,
+            sni = sni,
             alpn = query["alpn"],
             flow = query["flow"],
             tls = tls,
@@ -85,6 +99,11 @@ internal object ShareLinkParser {
             hopPorts = query["mport"] ?: query["hop"],
             obfs = query["obfs"],
             obfsPassword = query["obfs-password"] ?: query["obfs_password"],
+            maxEarlyData = maxEarlyData,
+            earlyDataHeaderName = earlyDataHeader,
+            echEnabled = echEnabled,
+            echQueryServerName = echQueryServerName,
+            tlsFragment = flag(query["fragment"] ?: query["frag"]),
         )
     }
 
@@ -110,7 +129,9 @@ internal object ShareLinkParser {
     }
 
     private fun parseVmess(line: String, factory: NodeFactory): ProxyNode? {
-        val payload = line.substringAfter("://")
+        val after = line.substringAfter("://")
+        val payload = after.substringBefore('#')
+        val fragName = urlDecode(after.substringAfter('#', ""))
         val json = decodeBase64Flexible(payload).toString(Charsets.UTF_8)
         val element = kotlinx.serialization.json.Json.parseToJsonElement(json)
         val obj = element as? kotlinx.serialization.json.JsonObject ?: return null
@@ -119,20 +140,42 @@ internal object ShareLinkParser {
             return primitive.content
         }
         val port = field("port").toIntOrNull() ?: return null
-        val tls = field("tls").equals("tls", true)
+        val tls = field("tls").equals("tls", true) || field("tls").equals("reality", true)
+        val network = field("net").ifBlank { "tcp" }.trim().lowercase()
+        val rawPath = field("path").ifBlank { field("serviceName") }.ifBlank { field("service-name") }.ifBlank { null }
+        val (cleanPath, maxEarlyData, earlyDataHeader) = if (network == "ws") {
+            splitWsEarlyData(rawPath)
+        } else {
+            Triple(rawPath, null, null)
+        }
+        var host = field("host").ifBlank { null }
+        var sni = field("sni").ifBlank { null }
+        if (network == "ws" || network == "httpupgrade") {
+            if (sni == null) sni = host
+            if (host == null) host = sni
+        }
+        val (echEnabled, echQueryServerName) = parseEchParam(field("ech").ifBlank { null })
         return factory.create(
-            name = field("ps"),
+            name = field("ps").ifBlank { fragName },
             protocol = Protocols.VMESS,
             server = field("add"),
             port = port,
             secret = field("id"),
             method = field("scy").ifBlank { "auto" },
-            network = field("net").ifBlank { "tcp" },
-            path = field("path").ifBlank { field("serviceName") }.ifBlank { field("service-name") },
-            host = field("host"),
-            sni = field("sni").ifBlank { field("host") },
+            network = network,
+            path = cleanPath,
+            host = host,
+            sni = sni,
+            alpn = field("alpn").ifBlank { null },
             tls = tls,
+            realityPublicKey = field("pbk").ifBlank { null },
+            realityShortId = field("sid").ifBlank { null },
+            clientFingerprint = field("fp").ifBlank { null },
             alterId = field("aid").toIntOrNull() ?: 0,
+            maxEarlyData = maxEarlyData,
+            earlyDataHeaderName = earlyDataHeader,
+            echEnabled = echEnabled,
+            echQueryServerName = echQueryServerName,
         )
     }
 
@@ -253,8 +296,63 @@ internal fun parseQuery(query: String): Map<String, String> {
     return map
 }
 
-internal fun urlDecode(value: String): String =
-    URLDecoder.decode(value, Charsets.UTF_8.name())
+internal fun urlDecode(value: String): String {
+    if ('%' !in value) return value
+    val bytes = ArrayList<Byte>(value.length)
+    var i = 0
+    while (i < value.length) {
+        val ch = value[i]
+        if (ch == '%' && i + 2 < value.length) {
+            val hi = value[i + 1].digitToIntOrNull(16)
+            val lo = value[i + 2].digitToIntOrNull(16)
+            if (hi != null && lo != null) {
+                bytes.add(((hi shl 4) or lo).toByte())
+                i += 3
+                continue
+            }
+        }
+        val encoded = ch.toString().toByteArray(Charsets.UTF_8)
+        for (b in encoded) bytes.add(b)
+        i += 1
+    }
+    return bytes.toByteArray().toString(Charsets.UTF_8)
+}
+
+internal fun splitWsEarlyData(rawPath: String?): Triple<String?, Int?, String?> {
+    if (rawPath.isNullOrBlank()) return Triple(rawPath, null, null)
+    val qIdx = rawPath.indexOf('?')
+    if (qIdx < 0) return Triple(rawPath, null, null)
+    val base = rawPath.substring(0, qIdx)
+    val query = rawPath.substring(qIdx + 1)
+    val kept = ArrayList<String>()
+    var ed: Int? = null
+    for (pair in query.split('&')) {
+        if (pair.isEmpty()) continue
+        val key = pair.substringBefore('=')
+        val value = pair.substringAfter('=', "")
+        if (key.equals("ed", true)) {
+            val parsed = value.toIntOrNull()
+            if (parsed != null && parsed > 0) {
+                ed = parsed.coerceIn(1, 4096)
+                continue
+            }
+        }
+        kept.add(pair)
+    }
+    if (ed == null) return Triple(rawPath, null, null)
+    val clean = if (kept.isEmpty()) base.ifEmpty { "/" } else "$base?${kept.joinToString("&")}"
+    return Triple(clean, ed, "Sec-WebSocket-Protocol")
+}
+
+internal fun parseEchParam(raw: String?): Pair<Boolean, String?> {
+    val trimmed = raw?.trim().orEmpty()
+    if (trimmed.isEmpty()) return false to null
+    val lower = trimmed.lowercase()
+    if (lower == "0" || lower == "false" || lower == "off") return false to null
+    if (lower == "1" || lower == "true") return true to null
+    val qsn = trimmed.substringBefore('+').trim().ifBlank { null }
+    return true to qsn
+}
 
 internal fun flag(value: String?): Boolean =
     value == "1" || value.equals("true", true)

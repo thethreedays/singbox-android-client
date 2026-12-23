@@ -81,8 +81,9 @@ object DnsUpstream {
     }
 
     private fun hostOk(host: String): Boolean {
-        if (host.isBlank() || host.equals("localhost", ignoreCase = true)) return false
-        if (host == "127.0.0.1" || host == "::1") return false
+        val bare = host.trim().removePrefix("[").removeSuffix("]")
+        if (bare.isBlank() || bare.equals("localhost", ignoreCase = true)) return false
+        if (bare == "127.0.0.1" || bare == "::1" || bare == "0:0:0:0:0:0:0:1") return false
         return true
     }
 

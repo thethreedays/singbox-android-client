@@ -31,7 +31,9 @@ object NodeScore {
 
     fun choose(currentId: String?, samples: List<NodeSample>, tolerance: Double = 50.0): String? {
         if (samples.isEmpty()) return currentId
-        val costs = samples.associate { it.id to cost(it) }
+        val healthy = samples.filter { it.loss < 1.0 }
+        val pool = if (healthy.isNotEmpty()) healthy else samples
+        val costs = pool.associate { it.id to cost(it) }
         return HysteresisSelector.choose(currentId, costs, tolerance)
     }
 }

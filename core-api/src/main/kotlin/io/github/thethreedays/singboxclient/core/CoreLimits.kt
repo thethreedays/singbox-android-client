@@ -22,6 +22,9 @@ object CoreLimits {
     /** 一份 .srs 的上限。二进制规则集不该大到把移动端的堆撑满。 */
     const val RULESET_MAX_BYTES: Int = 20 * 1024 * 1024
 
+    /** 全部本地规则集的总容量上限，防止多份 .srs 叠加撑满 VpnService 进程。 */
+    const val RULESET_TOTAL_MAX_BYTES: Long = 48L * 1024 * 1024
+
     /** 流量和连接的采样间隔。1 秒足够看速度，又不会让界面每秒重组几十次。 */
     const val TRAFFIC_INTERVAL_NS: Long = 1_000_000_000L
 

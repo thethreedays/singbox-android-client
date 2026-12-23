@@ -41,6 +41,7 @@ internal class LibboxPlatform(
 
     private var interfaceListener: InterfaceUpdateListener? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private val activeNetworks = LinkedHashSet<Network>()
 
     override fun usePlatformAutoDetectInterfaceControl(): Boolean = true
 
@@ -131,7 +132,12 @@ internal class LibboxPlatform(
         interfaceListener = listener
         val connectivity = context.getSystemService(ConnectivityManager::class.java)
         val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) = publish(network, expensive = false)
+            override fun onAvailable(network: Network) {
+                synchronized(activeNetworks) { activeNetworks += network }
+                val caps = connectivity.getNetworkCapabilities(network)
+                val expensive = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == false
+                publish(network, expensive = expensive)
+            }
 
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
                 val expensive = !networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
@@ -139,11 +145,25 @@ internal class LibboxPlatform(
             }
 
             override fun onLost(network: Network) {
-                interfaceListener?.updateDefaultInterface("", -1, false, false)
+                val fallback = synchronized(activeNetworks) {
+                    activeNetworks.remove(network)
+                    activeNetworks.lastOrNull()
+                }
+                if (fallback != null) {
+                    val caps = connectivity.getNetworkCapabilities(fallback)
+                    val expensive = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == false
+                    publish(fallback, expensive = expensive)
+                } else {
+                    interfaceListener?.updateDefaultInterface("", -1, false, false)
+                }
             }
         }
         networkCallback = callback
-        connectivity.registerDefaultNetworkCallback(callback)
+        val request = android.net.NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
+        connectivity.requestNetwork(request, callback)
     }
 
     override fun closeDefaultInterfaceMonitor(listener: InterfaceUpdateListener?) {
@@ -183,12 +203,15 @@ internal class LibboxPlatform(
                 mtu = runCatching { javaInterface?.mtu ?: 0 }.getOrDefault(0)
                 this.name = name
                 addresses = stringIteratorOf(
-                    javaInterface?.interfaceAddresses?.map { "${it.address.hostAddress}/${it.networkPrefixLength}" }.orEmpty(),
+                    javaInterface?.interfaceAddresses?.mapNotNull { addr ->
+                        val bare = addr.address.hostAddress?.substringBefore('%') ?: return@mapNotNull null
+                        "$bare/${addr.networkPrefixLength}"
+                    }.orEmpty(),
                 )
                 this.flags = flags
                 this.type = type
-                dnsServer = stringIteratorOf(link.dnsServers.mapNotNull { it.hostAddress })
-                gateway = stringIteratorOf(link.routes.mapNotNull { it.gateway?.hostAddress })
+                dnsServer = stringIteratorOf(link.dnsServers.mapNotNull { it.hostAddress?.substringBefore('%') })
+                gateway = stringIteratorOf(link.routes.mapNotNull { it.gateway?.hostAddress?.substringBefore('%') })
                 metered = !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
             }
         }

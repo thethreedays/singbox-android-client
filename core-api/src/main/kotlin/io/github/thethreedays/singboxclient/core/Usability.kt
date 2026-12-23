@@ -8,14 +8,22 @@ object CrashRedactor {
     fun redact(text: String): String {
         var current = text
         current = USERINFO.replace(current, "https://redacted@")
+        current = SHARE_URI.replace(current, "redacted://")
+        current = QUERY_TOKEN.replace(current) { match -> "${match.groupValues[1]}redacted" }
         current = SECRET.replace(current) { match -> "${match.groupValues[1]}=redacted" }
         current = BEARER.replace(current, "Bearer redacted")
+        current = UUID.replace(current, "redacted-uuid")
+        current = IPV4.replace(current, "redacted-ip")
         return current
     }
 
     private val USERINFO = Regex("https?://[^\\s/@:]+:[^\\s/@]+@")
-    private val SECRET = Regex("(?i)(password|passwd|token|secret|auth_data|authorization)\\s*[:=]\\s*\\S+")
+    private val SHARE_URI = Regex("(?i)\\b(?:vless|vmess|trojan|ss|hysteria2|hy2|tuic|wireguard|wg)://[^\\s#]+(?:#[^\\s]*)?")
+    private val QUERY_TOKEN = Regex("(?i)([?&](?:token|key|auth|pbk|sid|psk)=)[^&\\s]+")
+    private val SECRET = Regex("(?i)(password|passwd|token|secret|auth_data|authorization|private_key)\\s*[:=]\\s*\\S+")
     private val BEARER = Regex("(?i)bearer\\s+[A-Za-z0-9._\\-]+")
+    private val UUID = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+    private val IPV4 = Regex("\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b")
 }
 
 /** 分享进来的文本只接受已知协议。file 和 javascript 不能进导入。 */

@@ -23,6 +23,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -136,6 +137,7 @@ class TunnelControlService : Service() {
     override fun onDestroy() {
         watch?.cancel()
         engineWatch.bind(null)
+        scope.cancel()
         super.onDestroy()
     }
 
@@ -177,11 +179,15 @@ class TunnelControlService : Service() {
             val result = engine.urlTestResults.first { it.tag == tag && it.testedAtEpochMs >= started }
             waiter.complete(result.delayMs)
         }
-        if (!engine.urlTest(tag)) {
+        return try {
+            if (!engine.urlTest(tag)) {
+                -1
+            } else {
+                withTimeoutOrNull(5_000) { waiter.await() } ?: -1
+            }
+        } finally {
             job.cancel()
-            return -1
         }
-        return withTimeoutOrNull(5_000) { waiter.await() } ?: -1
     }
 
     private fun broadcast(message: Message) {
@@ -307,6 +313,8 @@ object TunnelLink {
         override fun onServiceDisconnected(name: ComponentName?) {
             service = null
             TunnelRuntime.activeEngine = null
+            pending.keys.toList().forEach { id -> pending.remove(id)?.complete(-1) }
+            pendingSelect.keys.toList().forEach { id -> pendingSelect.remove(id)?.complete(false) }
             TunnelRuntime.state.value = EngineState(EngineStatus.Stopped, "核心进程已断开")
         }
     }
@@ -425,7 +433,7 @@ private class RemoteEngine : BoxEngine {
     override suspend fun stop() = Unit
 
     override suspend fun urlTest(outboundTag: String): Boolean {
-        val delay = TunnelLink.requestUrlTest(outboundTag).await()
+        val delay = withTimeoutOrNull(6_000) { TunnelLink.requestUrlTest(outboundTag).await() } ?: -1
         return delay >= 0
     }
 

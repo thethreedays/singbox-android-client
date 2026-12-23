@@ -60,8 +60,11 @@ internal class LibboxBoxEngine(
     private val connectionState = MutableStateFlow<List<LiveConnection>>(emptyList())
     override val connections = connectionState.asStateFlow()
 
+    private val stateLock = Any()
     private val activeConnections = LinkedHashMap<String, LiveConnection>()
+    @Volatile
     private var commandServer: CommandServer? = null
+    @Volatile
     private var commandClient: CommandClient? = null
 
     override suspend fun start(configJson: String) = withContext(Dispatchers.IO) {
@@ -69,10 +72,11 @@ internal class LibboxBoxEngine(
         try {
             ensureSetup()
             val server = checkNotNull(Libbox.newCommandServer(this@LibboxBoxEngine, LibboxPlatform(context, bridge)))
-            commandServer = server
+            synchronized(stateLock) { commandServer = server }
             server.start()
             server.startOrReloadService(configJson, emptyOverrideOptions())
-            commandClient = connectGroupClient()
+            val client = connectGroupClient()
+            synchronized(stateLock) { commandClient = client }
             states.value = EngineState(EngineStatus.Started)
         } catch (error: Throwable) {
             // 已经挂上 CommandServer 再失败时，不关掉会留下套接字和半启动的核心。
@@ -82,18 +86,22 @@ internal class LibboxBoxEngine(
     }
 
     override suspend fun reload(configJson: String) = withContext(Dispatchers.IO) {
-        val server = commandServer ?: return@withContext start(configJson)
+        val server = synchronized(stateLock) { commandServer } ?: return@withContext start(configJson)
         server.startOrReloadService(configJson, emptyOverrideOptions())
     }
 
     override suspend fun stop() = withContext(Dispatchers.IO) {
         states.value = EngineState(EngineStatus.Stopping)
-        runCatching { commandClient?.disconnect() }
-        runCatching { commandServer?.closeService() }
-        runCatching { commandServer?.close() }
-        commandClient = null
-        commandServer = null
-        activeConnections.clear()
+        val (client, server) = synchronized(stateLock) {
+            val pair = commandClient to commandServer
+            commandClient = null
+            commandServer = null
+            pair
+        }
+        runCatching { client?.disconnect() }
+        runCatching { server?.closeService() }
+        runCatching { server?.close() }
+        synchronized(activeConnections) { activeConnections.clear() }
         connectionState.value = emptyList()
         trafficState.value = TrafficSample()
         states.value = EngineState(EngineStatus.Stopped)
@@ -215,35 +223,38 @@ internal class LibboxBoxEngine(
 
         override fun writeConnectionEvents(events: ConnectionEvents?) {
             if (events == null) return
-            if (events.reset) activeConnections.clear()
-            val iterator = events.iterator()
-            while (iterator.hasNext()) {
-                val event = iterator.next() ?: continue
-                if (event.type.toLong() == Libbox.ConnectionEventClosed) {
-                    activeConnections.remove(event.id)
-                    continue
+            val snapshot = synchronized(activeConnections) {
+                if (events.reset) activeConnections.clear()
+                val iterator = events.iterator()
+                while (iterator.hasNext()) {
+                    val event = iterator.next() ?: continue
+                    if (event.type.toLong() == Libbox.ConnectionEventClosed) {
+                        activeConnections.remove(event.id)
+                        continue
+                    }
+                    val connection = event.connection ?: continue
+                    if (connection.closedAt != 0L) {
+                        activeConnections.remove(connection.id)
+                        continue
+                    }
+                    activeConnections[connection.id] = LiveConnection(
+                        id = connection.id,
+                        outbound = connection.outbound.ifBlank { connection.outboundType },
+                        network = connection.network,
+                        destination = connection.displayDestination(),
+                        upTotal = connection.uplinkTotal,
+                        downTotal = connection.downlinkTotal,
+                        rule = connection.rule.orEmpty(),
+                    )
                 }
-                val connection = event.connection ?: continue
-                if (connection.closedAt != 0L) {
-                    activeConnections.remove(connection.id)
-                    continue
+                // 超过上限时丢掉最早插入的。LinkedHashMap 的插入顺序就是这个上限的淘汰顺序，O(超出条数)。
+                while (activeConnections.size > CoreLimits.CONNECTION_LIST_CAP) {
+                    val eldest = activeConnections.entries.firstOrNull()?.key ?: break
+                    activeConnections.remove(eldest)
                 }
-                activeConnections[connection.id] = LiveConnection(
-                    id = connection.id,
-                    outbound = connection.outbound.ifBlank { connection.outboundType },
-                    network = connection.network,
-                    destination = connection.displayDestination(),
-                    upTotal = connection.uplinkTotal,
-                    downTotal = connection.downlinkTotal,
-                    rule = connection.rule.orEmpty(),
-                )
+                activeConnections.values.toList()
             }
-            // 超过上限时丢掉最早插入的。LinkedHashMap 的插入顺序就是这个上限的淘汰顺序，O(超出条数)。
-            while (activeConnections.size > CoreLimits.CONNECTION_LIST_CAP) {
-                val eldest = activeConnections.entries.firstOrNull()?.key ?: break
-                activeConnections.remove(eldest)
-            }
-            connectionState.value = activeConnections.values.toList()
+            connectionState.value = snapshot
         }
     }
 

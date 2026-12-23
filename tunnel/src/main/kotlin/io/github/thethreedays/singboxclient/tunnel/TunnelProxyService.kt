@@ -36,9 +36,20 @@ class TunnelProxyService : Service() {
     private var startJob: Job? = null
     private var stopJob: Job? = null
     private val engineLock = Any()
+    @Volatile
     private var engine: BoxEngine? = null
     private var speedJob: Job? = null
     private var notice = "本地代理端口 7890"
+    private var lastPostedNotice = ""
+    private var channelCreated = false
+    private val stopPendingIntent: PendingIntent by lazy {
+        PendingIntent.getService(
+            this,
+            2,
+            Intent(this, TunnelProxyService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -47,6 +58,7 @@ class TunnelProxyService : Service() {
             stopProxy()
             return START_NOT_STICKY
         }
+        startInForeground()
         if (intent?.action == ACTION_RECOVER && engine != null) {
             startJob?.cancel()
             startJob = scope.launch {
@@ -55,7 +67,6 @@ class TunnelProxyService : Service() {
             }
             return START_STICKY
         }
-        startInForeground()
         if (startJob?.isActive == true) return START_STICKY
         startJob = scope.launch { runEngine() }
         return START_STICKY
@@ -65,9 +76,9 @@ class TunnelProxyService : Service() {
         startJob?.cancel()
         val stopping = stopJob
         if (stopping?.isActive == true) {
-            runBlocking { stopping.join() }
+            runBlocking { kotlinx.coroutines.withTimeoutOrNull(3_000) { stopping.join() } }
         } else {
-            runBlocking(Dispatchers.IO) { releaseEngine() }
+            runBlocking(Dispatchers.IO) { kotlinx.coroutines.withTimeoutOrNull(3_000) { releaseEngine() } }
         }
         scope.cancel()
         super.onDestroy()
@@ -83,7 +94,7 @@ class TunnelProxyService : Service() {
                 is BlobRead.Unreadable -> error("连接配置无法解密")
                 is BlobRead.Ok -> stored.bytes.toString(Charsets.UTF_8)
             }
-            if (config.contains("\"type\":\"tun\"")) {
+            if (hasTunInbound(config)) {
                 // 仅本地代理的配置里不该有 tun。有的话宁可停，也不要在这个服务里建接口。
                 error("仅本地代理配置里出现了 TUN")
             }
@@ -97,8 +108,15 @@ class TunnelProxyService : Service() {
             speedJob?.cancel()
             speedJob = scope.launch {
                 created.traffic.collect { sample ->
-                    notice = "本地代理 · 上行 ${sample.upBytesPerSec / 1024} KiB/s · 下行 ${sample.downBytesPerSec / 1024} KiB/s"
-                    startInForeground()
+                    val power = getSystemService(android.os.PowerManager::class.java)
+                    if (power != null && !power.isInteractive) return@collect
+                    val next = "本地代理 · 上行 ${sample.upBytesPerSec / 1024} KiB/s · 下行 ${sample.downBytesPerSec / 1024} KiB/s"
+                    if (next == lastPostedNotice) return@collect
+                    notice = next
+                    lastPostedNotice = next
+                    val manager = getSystemService(NotificationManager::class.java)
+                    ensureChannel(manager)
+                    manager.notify(NOTIFICATION_ID, buildNotification())
                 }
             }
             created.state.collect { TunnelRuntime.state.value = it }
@@ -108,13 +126,15 @@ class TunnelProxyService : Service() {
             TunnelRuntime.state.value = EngineState(EngineStatus.Stopped, missing.message)
             stopSelf()
         } catch (error: Exception) {
-            TunnelRuntime.state.value = EngineState(EngineStatus.Stopped, "连接失败")
-            bridge.onLog(error.message ?: "connect failed")
+            val detail = io.github.thethreedays.singboxclient.core.LogRedactor.redact(error.message ?: "连接失败")
+            TunnelRuntime.state.value = EngineState(EngineStatus.Stopped, detail.take(120))
+            bridge.onLog(detail)
             stopSelf()
         }
     }
 
     private fun stopProxy() {
+        startJob?.cancel()
         if (stopJob?.isActive == true) return
         stopJob = scope.launch {
             withContext(NonCancellable) { releaseEngine() }
@@ -141,25 +161,29 @@ class TunnelProxyService : Service() {
         }
     }
 
-    private fun startInForeground() {
-        val manager = getSystemService(NotificationManager::class.java)
+    private fun ensureChannel(manager: NotificationManager) {
+        if (channelCreated) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(CHANNEL_ID, "本地代理", NotificationManager.IMPORTANCE_LOW)
             manager.createNotificationChannel(channel)
         }
-        val stop = PendingIntent.getService(
-            this,
-            2,
-            Intent(this, TunnelProxyService::class.java).setAction(ACTION_STOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+        channelCreated = true
+    }
+
+    private fun buildNotification(): android.app.Notification =
+        NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("航道")
             .setContentText(notice)
             .setSmallIcon(android.R.drawable.ic_lock_lock)
             .setOngoing(true)
-            .addAction(0, "断开", stop)
+            .addAction(0, "断开", stopPendingIntent)
             .build()
+
+    private fun startInForeground() {
+        val manager = getSystemService(NotificationManager::class.java)
+        ensureChannel(manager)
+        lastPostedNotice = notice
+        val notification = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
@@ -173,10 +197,24 @@ class TunnelProxyService : Service() {
         private const val CHANNEL_ID = "hangxian-proxy"
         private const val NOTIFICATION_ID = 2
 
+        internal fun hasTunInbound(config: String): Boolean = runCatching {
+            val root = org.json.JSONObject(config)
+            val inbounds = root.optJSONArray("inbounds") ?: return@runCatching false
+            for (i in 0 until inbounds.length()) {
+                val obj = inbounds.optJSONObject(i) ?: continue
+                if (obj.optString("type") == "tun") return@runCatching true
+            }
+            false
+        }.getOrDefault(false)
+
         internal fun proxyNotice(config: String): String {
-            val port = Regex(""""listen_port"\s*:\s*(\d+)""").find(config)?.groupValues?.get(1) ?: "7890"
-            val lan = config.contains("\"listen\":\"0.0.0.0\"")
-            return if (lan) "本地代理 0.0.0.0:$port" else "本地代理 127.0.0.1:$port"
+            return runCatching {
+                val root = org.json.JSONObject(config)
+                val inbound = root.optJSONArray("inbounds")?.optJSONObject(0)
+                val port = inbound?.optInt("listen_port", 7890) ?: 7890
+                val listen = inbound?.optString("listen", "127.0.0.1") ?: "127.0.0.1"
+                if (listen == "0.0.0.0") "本地代理 0.0.0.0:$port" else "本地代理 127.0.0.1:$port"
+            }.getOrElse { "本地代理 127.0.0.1:7890" }
         }
     }
 }

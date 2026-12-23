@@ -30,8 +30,12 @@ class LeakProbe(private val context: Context) {
         val dns = LeakCheck.dnsFinding(vpnDns())
         val physical = physicalIpv6()
         val ipv6 = LeakCheck.ipv6Finding(physical, exitIp)
-        val mapped = stun(stunHost, stunPort)
-        val stunFinding = LeakCheck.stunFinding(exitIp, mapped, physical.toSet())
+        val stunFinding = try {
+            val mapped = stun(stunHost, stunPort)
+            LeakCheck.stunFinding(exitIp, mapped, physical.toSet())
+        } catch (_: Exception) {
+            LeakCheck.Finding(LeakCheck.Level.WARN, "STUN 探测超时或当前节点不支持 UDP")
+        }
         Report(exit = exitIp ?: "没有读到", dns = dns, ipv6 = ipv6, stun = stunFinding)
     }
 

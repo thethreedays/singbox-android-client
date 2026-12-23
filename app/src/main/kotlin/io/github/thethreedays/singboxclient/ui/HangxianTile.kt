@@ -23,6 +23,24 @@ class HangxianTile : TileService() {
     }
 
     override fun onClick() {
+        val running = TunnelSignals.read(this)
+        if (!running && TunnelSignals.tunEnabled(this) && android.net.VpnService.prepare(this) != null) {
+            val intent = android.content.Intent(this, MainActivity::class.java)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val pending = android.app.PendingIntent.getActivity(
+                    this,
+                    0,
+                    intent,
+                    android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
+                )
+                startActivityAndCollapse(pending)
+            } else {
+                @Suppress("DEPRECATION")
+                startActivityAndCollapse(intent)
+            }
+            return
+        }
         TunnelSignals.toggle(this)
     }
 

@@ -25,8 +25,8 @@ object TunnelCapture {
     }
 
     fun stop(context: Context) {
-        // 两种服务都发停止。没在跑的那个会立刻自己停掉，避免切模式后旧服务还留着。
-        context.startService(Intent(context, TunnelVpnService::class.java).setAction(TunnelVpnService.ACTION_STOP))
-        context.startService(Intent(context, TunnelProxyService::class.java).setAction(TunnelProxyService.ACTION_STOP))
+        // 用 stopService 避免后台（磁贴/小组件）对未运行服务调用 startService 抛出 IllegalStateException。
+        runCatching { context.stopService(Intent(context, TunnelVpnService::class.java)) }
+        runCatching { context.stopService(Intent(context, TunnelProxyService::class.java)) }
     }
 }

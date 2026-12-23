@@ -719,7 +719,9 @@ class SessionController(
                     connection.connectTimeout = 4_000
                     connection.readTimeout = 8_000
                     connection.instanceFollowRedirects = false
-                    val bytes = connection.inputStream.use { it.readBytes().size.toLong() }
+                    val bytes = connection.inputStream.use {
+                        io.github.thethreedays.singboxclient.subscription.readLimited(it, 2 * 1024 * 1024).size.toLong()
+                    }
                     io.github.thethreedays.singboxclient.core.SpeedMath.bytesPerSec(bytes, System.nanoTime() - started)
                 } finally {
                     connection.disconnect()
@@ -732,10 +734,14 @@ class SessionController(
 
     private fun watchNetwork() {
         val manager = appContext.getSystemService(android.net.ConnectivityManager::class.java) ?: return
-        runCatching { manager.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
+        val request = android.net.NetworkRequest.Builder()
+            .addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
+        runCatching { manager.requestNetwork(request, object : android.net.ConnectivityManager.NetworkCallback() {
             override fun onCapabilitiesChanged(network: android.net.Network, caps: android.net.NetworkCapabilities) {
+                if (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) return
                 val kind = when {
-                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) -> "vpn"
                     caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
                     caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
                     caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
@@ -744,7 +750,7 @@ class SessionController(
                 val previous = lastTransport
                 lastTransport = kind
                 val trusted = caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_TRUSTED)
-                if (!trusted && book.autoConnectUntrusted && TunnelRuntime.state.value.status != EngineStatus.Started) {
+                if (!trusted && book.autoConnectUntrusted && TunnelRuntime.state.value.status == EngineStatus.Stopped) {
                     connect()
                 }
                 if (!io.github.thethreedays.singboxclient.core.NetworkRecovery.switched(previous, kind)) return
@@ -1312,6 +1318,7 @@ class SessionController(
                     val connection = java.net.URL(url).openConnection() as java.net.HttpURLConnection
                     try {
                         connection.requestMethod = "PUT"
+                        connection.instanceFollowRedirects = false
                         connection.connectTimeout = 15_000
                         connection.readTimeout = 20_000
                         connection.doOutput = true
@@ -1353,7 +1360,20 @@ class SessionController(
             if (!text.isNullOrBlank()) message("只接受 https、sing-box、clash 和节点链接")
             return
         }
-        importText(text)
+        val trimmed = text.trim()
+        val lower = trimmed.lowercase()
+        if (lower.startsWith("sing-box://") || lower.startsWith("clash://")) {
+            val remote = runCatching {
+                android.net.Uri.parse(trimmed).getQueryParameter("url")
+            }.getOrNull()
+            if (!remote.isNullOrBlank() && remote.startsWith("https://", true)) {
+                importUrl(remote)
+            } else {
+                message("深度链接缺少有效的 HTTPS 订阅地址")
+            }
+            return
+        }
+        importText(trimmed)
     }
 
     fun importPanelSubscription() {
@@ -1440,7 +1460,20 @@ class SessionController(
         intervalHours: Int,
     ) {
         SubscriptionUrl.check(url)
-        val bytes = http.fetchBytes(url)
+        val bytes = try {
+            http.fetchBytes(url)
+        } catch (first: Exception) {
+            val port = if (TunnelRuntime.state.value.status == EngineStatus.Started) {
+                snapshot.settings.shareLanPort.takeIf { it in 1024..65535 } ?: FetchPolicy.LOCAL_PROXY_PORT
+            } else {
+                null
+            }
+            if (port != null && http.proxyReachable(port)) {
+                http.fetchBytes(url, proxyPort = port)
+            } else {
+                throw first
+            }
+        }
         when (val verdict = RuleSetCheck.decide(bytes, pin)) {
             is RuleSetVerdict.Rejected -> {
                 message(verdict.reason)

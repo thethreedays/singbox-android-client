@@ -41,17 +41,22 @@ class SecureBlobStore(
         val encrypted = cipher.encrypt(plain)
         val target = File(directory, name)
         val temporary = File(directory, "$name.tmp")
-        temporary.writeBytes(encrypted)
+        java.io.FileOutputStream(temporary).use { out ->
+            out.write(encrypted)
+            out.fd.sync()
+        }
         if (!temporary.renameTo(target)) {
-            target.writeBytes(encrypted)
+            java.io.FileOutputStream(target).use { out ->
+                out.write(encrypted)
+                out.fd.sync()
+            }
             temporary.delete()
         }
     }
 
     suspend fun wipe() = withContext(Dispatchers.IO) {
         directory.listFiles()?.forEach { file ->
-            if (file.isDirectory) file.listFiles()?.forEach { it.delete() }
-            file.delete()
+            file.deleteRecursively()
         }
         cipher.deleteKey()
     }
@@ -127,7 +132,7 @@ internal class KeystoreCipher : BlobCipher {
         return cipher.doFinal(body)
     }
 
-    private fun secretKey(): SecretKey {
+    private fun secretKey(): SecretKey = synchronized(KeystoreCipher::class.java) {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         (keyStore.getKey(ALIAS, null) as? SecretKey)?.let { return it }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)

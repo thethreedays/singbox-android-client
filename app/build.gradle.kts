@@ -24,13 +24,24 @@ android {
         buildConfigField("String", "SIGNING_SHA256", "\"${debugCertSha256()}\"")
     }
 
+    signingConfigs {
+        val storeFilePath = System.getenv("RELEASE_STORE_FILE") ?: (project.findProperty("RELEASE_STORE_FILE") as? String)
+        if (!storeFilePath.isNullOrBlank()) {
+            create("release") {
+                storeFile = file(storeFilePath)
+                storePassword = System.getenv("RELEASE_STORE_PASSWORD") ?: (project.findProperty("RELEASE_STORE_PASSWORD") as? String)
+                keyAlias = System.getenv("RELEASE_KEY_ALIAS") ?: (project.findProperty("RELEASE_KEY_ALIAS") as? String)
+                keyPassword = System.getenv("RELEASE_KEY_PASSWORD") ?: (project.findProperty("RELEASE_KEY_PASSWORD") as? String)
+            }
+        }
+    }
+
     buildTypes {
         release {
             // R8 全模式压缩发布包。调试包不压缩，方便看崩溃栈。
             isMinifyEnabled = true
             isShrinkResources = true
-            // 本地验收用调试证书签名，CI 仍只跑 assembleDebug。
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfigs.findByName("release")?.let { signingConfig = it }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",

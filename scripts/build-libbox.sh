@@ -40,8 +40,9 @@ go version
 
 (
   cd "$SRC"
-  # 只编 arm64。上游非调试构建已经带 -trimpath 和 -s -w -buildid=。
-  go run ./cmd/internal/build_libbox -target android -platform android/arm64
+  # 与 app/build.gradle.kts 的 splits.abi 保持一致；可通过 LIBBOX_PLATFORMS 覆盖。
+  PLATFORMS="${LIBBOX_PLATFORMS:-android/arm64,android/arm,android/amd64}"
+  go run ./cmd/internal/build_libbox -target android -platform "$PLATFORMS"
 )
 
 if [[ ! -f "$SRC/libbox.aar" ]]; then

@@ -55,7 +55,7 @@ object ManualNode {
                 if (draft.reality) {
                     if (!isKey(draft.realityPublicKey)) errors += "Reality 公钥必须是 32 字节的 Base64"
                     if (!SHORT_ID.matches(draft.realityShortId.trim())) errors += "Reality short id 必须是偶数位十六进制，最长 16"
-                    if (draft.realityShortId.length % 2 != 0) errors += "Reality short id 必须是偶数位"
+                    if (draft.realityShortId.trim().length % 2 != 0) errors += "Reality short id 必须是偶数位"
                 }
             }
             Protocols.TROJAN, Protocols.HYSTERIA2 -> if (draft.secret.isBlank()) errors += "密码是空的"
@@ -115,10 +115,19 @@ object ManualNode {
     fun isKey(value: String): Boolean {
         val trimmed = value.trim()
         if (trimmed.isEmpty()) return false
+        val padded = when (trimmed.length % 4) {
+            2 -> "$trimmed=="
+            3 -> "$trimmed="
+            else -> trimmed
+        }
         val decoded = try {
-            Base64.getDecoder().decode(trimmed)
+            Base64.getDecoder().decode(padded)
         } catch (_: IllegalArgumentException) {
-            return false
+            try {
+                Base64.getUrlDecoder().decode(padded)
+            } catch (_: IllegalArgumentException) {
+                return false
+            }
         }
         return decoded.size == 32
     }

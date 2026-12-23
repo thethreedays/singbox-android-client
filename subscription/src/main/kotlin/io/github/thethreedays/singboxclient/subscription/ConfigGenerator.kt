@@ -73,6 +73,7 @@ object ConfigGenerator {
         add(settings.subscriptionFetchMode)
         add(settings.urlTestUrl)
         add(settings.dnsUpstream)
+        add(settings.tunMtu.toString())
         add(activeGroupId.orEmpty())
         add(probeInterval)
         ruleSets.forEach {
@@ -128,9 +129,10 @@ object ConfigGenerator {
         val exitTag = ChainPlan.exitId(chain, nodes)?.let { id -> nodes.firstOrNull { it.id == id }?.tag }
         val hasProxyOutbound = nodes.any { it.protocol != Protocols.WIREGUARD }
         val selected = nodes.firstOrNull { it.id == selectedNodeId }?.tag
-        val activeGroup = groups.firstOrNull { group ->
-            group.id == activeGroupId && group.kind != PolicyGroup.LOAD_BALANCE && group.nodeIds.isNotEmpty()
+        val emittedGroups = groups.mapNotNull { group ->
+            groupOutbound(group, nodes, probeInterval, settings.urlTestUrl)?.let { group to it }
         }
+        val activeGroup = emittedGroups.firstOrNull { (group, _) -> group.id == activeGroupId }?.first
         val defaultTag = when {
             exitTag != null -> exitTag
             activeGroup != null -> activeGroup.tag
@@ -139,6 +141,7 @@ object ConfigGenerator {
             else -> nodes.first().tag
         }
         val split = splitDnsActive(settings, ruleSets)
+        val resolverTag = if (split) "doh-cn" else "doh-bootstrap"
         // 全局模式仍保留拦截。直连和按规则集分流会把流量送出 proxy，所以这时拿掉。
         val acceptedRules = customRules.filter { CustomRoutes.ruleOk(it) }
         val routedRules = if (settings.globalMode) acceptedRules.filter { it.outbound == "block" } else acceptedRules
@@ -151,11 +154,11 @@ object ConfigGenerator {
                 put("level", "warn")
                 put("timestamp", true)
             })
-            put("dns", dns(settings, split, acceptedHosts))
+            put("dns", dns(settings, split, resolverTag, acceptedHosts))
             put("inbounds", buildJsonArray {
                 // Windows 仍由桌面端自己决定要不要 TUN。Android 关掉 tunEnabled 时不写 tun 入站。
                 val proxyOnly = platform == ConfigPlatform.ANDROID && !settings.tunEnabled
-                if (!proxyOnly) add(tunInbound(platform))
+                if (!proxyOnly) add(tunInbound(platform, settings.tunMtu))
                 if (proxyOnly) {
                     // 仅本地代理：默认只听回环。用户明确打开局域网共享后才绑 0.0.0.0。
                     add(proxyOnlyInbound(settings.shareLan))
@@ -166,11 +169,11 @@ object ConfigGenerator {
                     add(loopbackInbound(settings.shareLanPort))
                 }
             })
-            put("outbounds", outbounds(nodes, groups, defaultTag, needsDirect, detours, settings, probeInterval))
+            put("outbounds", outbounds(nodes, emittedGroups, defaultTag, needsDirect, detours, settings, probeInterval))
             val endpointList = endpoints(nodes, detours)
             if (endpointList.isNotEmpty()) put("endpoints", endpointList)
             // 分流 DNS 仍要 geosite-cn 的定义。全局模式只是不把它写成路由规则。
-            put("route", route(routedSets, if (split) ruleSets else routedSets, settings.blockQuic, routedRules))
+            put("route", route(routedSets, if (split) ruleSets else routedSets, settings.blockQuic, routedRules, resolverTag))
             if (ruleSets.any { it.localPath == null }) {
                 // 没有远程规则集时不落 cache.db。有 .srs 时才记住下载结果，避免每次启动都重新拉。
                 // 不把 DNS 和 FakeIP 写进这个文件：那是访问历史，不该留在磁盘上。
@@ -213,7 +216,7 @@ object ConfigGenerator {
         put("listen_port", safePort)
     }
 
-    private fun tunInbound(platform: ConfigPlatform): JsonObject = buildJsonObject {
+    private fun tunInbound(platform: ConfigPlatform, mtu: Int): JsonObject = buildJsonObject {
         put("type", "tun")
         put("tag", "tun-in")
         if (platform == ConfigPlatform.WINDOWS) {
@@ -225,8 +228,8 @@ object ConfigGenerator {
             // 接口上必须有 IPv6 地址，系统才会安装 ::/0。只有 IPv4 时，IPv6 会从物理网卡漏出去。
             add("fdfe:dcba:9876::1/126")
         })
-        // 较大的 TUN MTU 减少用户态读写次数。真正出网的包由核心按路径 MTU 分割。
-        put("mtu", 9000)
+        // 较大的 TUN MTU 减少用户态读写次数；弱网或特定 OEM 内核可下调至 1400/1500。
+        put("mtu", mtu.coerceIn(1280, 9000))
         put("auto_route", true)
         // 没被隧道接住的流量直接失败，而不是绕回物理网卡。Windows 上 strict_route 还会写防火墙规则。
         put("strict_route", true)
@@ -248,22 +251,30 @@ object ConfigGenerator {
     }
 
     private fun domesticDohAllowed(ip: String, name: String): Boolean {
-        if (!ip.matches(Regex("^[0-9.]+$"))) return false
+        val bare = ip.trim().removePrefix("[").removeSuffix("]")
+        val isIp = bare.matches(Regex("^[0-9.]+$")) ||
+            (bare.contains(':') && runCatching {
+                java.net.InetAddress.getByName(bare) is java.net.Inet6Address
+            }.getOrDefault(false))
+        if (!isIp) return false
         if (name.any { it.isWhitespace() || it == '/' || it == '@' }) return false
         return name.isNotBlank() && !name.contains("://")
     }
 
-    private fun dns(settings: UserSettings, split: Boolean, hosts: List<HostOverride>): JsonObject = buildJsonObject {
+    private fun dns(settings: UserSettings, split: Boolean, resolverTag: String, hosts: List<HostOverride>): JsonObject = buildJsonObject {
         val primary = DnsUpstream.parse(DnsUpstream.normalize(settings.dnsUpstream))!!
         val racePeer = racePeer(settings, primary)
         put("servers", buildJsonArray {
-            add(encryptedDns("doh-cloudflare", primary, if (split) "proxy" else null))
+            add(encryptedDns("doh-cloudflare", primary, "proxy", resolverTag))
             if (racePeer != null) {
-                add(encryptedDns("doh-quad9", racePeer, if (split) "proxy" else null))
+                add(encryptedDns("doh-quad9", racePeer, "proxy", resolverTag))
             }
             if (split) {
                 // 国内解析只经 direct。查询先在本地按规则集分类，国内解析器看不到其余域名。
                 add(doh("doh-cn", settings.domesticDohIp, settings.domesticDohName, "direct"))
+            } else {
+                // 引导解析器：不设 detour（默认直连，不依赖 direct 出站），仅用于解析节点域名与自定义 DoH 主机。
+                add(doh("doh-bootstrap", "223.5.5.5", "dns.alidns.com", null))
             }
             if (settings.fakeIp) {
                 add(buildJsonObject {
@@ -301,13 +312,16 @@ object ConfigGenerator {
         })
     }
 
-    private fun encryptedDns(tag: String, upstream: DnsUpstream.Parsed, detour: String?): JsonObject = buildJsonObject {
+    private fun encryptedDns(tag: String, upstream: DnsUpstream.Parsed, detour: String?, resolverTag: String): JsonObject = buildJsonObject {
         put("type", upstream.kind)
         put("tag", tag)
         put("server", upstream.dialHost)
         put("server_port", upstream.port)
         if (upstream.kind == "https") put("path", upstream.path)
         detour?.let { put("detour", it) }
+        if (!isIpLiteral(upstream.dialHost)) {
+            put("domain_resolver", resolverTag)
+        }
         put("tls", buildJsonObject {
             put("enabled", true)
             put("server_name", upstream.serverName)
@@ -366,7 +380,6 @@ object ConfigGenerator {
         put("action", "evaluate")
         put("server", server)
         put("tag", tag)
-        put("race", true)
         put("timeout", "2s")
     }
 
@@ -379,7 +392,7 @@ object ConfigGenerator {
 
     private fun outbounds(
         nodes: List<ProxyNode>,
-        groups: List<PolicyGroup>,
+        emittedGroups: List<Pair<PolicyGroup, JsonObject>>,
         defaultTag: String,
         ruleSetsUsesDirect: Boolean,
         detours: Map<String, String>,
@@ -387,23 +400,20 @@ object ConfigGenerator {
         probeInterval: String,
     ): JsonArray = buildJsonArray {
         val proxies = nodes.filter { it.protocol != Protocols.WIREGUARD }
-        val usableGroups = groups.filter { it.kind != PolicyGroup.LOAD_BALANCE && it.nodeIds.isNotEmpty() }
         add(buildJsonObject {
             put("type", "selector")
             put("tag", "proxy")
             put("outbounds", buildJsonArray {
                 if (proxies.isNotEmpty()) add("auto")
                 nodes.forEach { add(it.tag) }
-                usableGroups.forEach { add(it.tag) }
+                emittedGroups.forEach { (group, _) -> add(group.tag) }
             })
             put("default", defaultTag)
         })
         if (proxies.isNotEmpty()) {
             add(urltest("auto", proxies.map { it.tag }, CoreLimits.URLTEST_TOLERANCE_MS, probeInterval, settings.urlTestUrl))
         }
-        groups.forEach { group ->
-            groupOutbound(group, nodes, probeInterval, settings.urlTestUrl)?.let { add(it) }
-        }
+        emittedGroups.forEach { (_, obj) -> add(obj) }
         proxies.forEach { add(outbound(it, detours[it.tag], settings)) }
         add(buildJsonObject {
             put("type", "block")
@@ -458,7 +468,13 @@ object ConfigGenerator {
                 put("tag", node.tag)
                 // 不打开 system。系统接口要 root，普通应用用用户态 WireGuard。
                 put("system", false)
-                put("address", buildJsonArray { add(node.localAddress ?: "10.0.0.2/32") })
+                put("address", buildJsonArray {
+                    val addrs = (node.localAddress ?: "10.0.0.2/32")
+                        .split(',')
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                    if (addrs.isEmpty()) add("10.0.0.2/32") else addrs.forEach { add(it) }
+                })
                 put("private_key", node.secret)
                 put("peers", buildJsonArray {
                     add(buildJsonObject {
@@ -545,7 +561,8 @@ object ConfigGenerator {
         put("enabled", true)
         // 分享链接里的 insecure=1 一律丢掉。跳过证书校验等于允许中间人读代理里的流量。
         put("insecure", false)
-        node.sni?.let { put("server_name", it) }
+        val serverName = node.sni ?: if (node.network?.lowercase() in setOf("ws", "httpupgrade")) node.host else null
+        serverName?.let { put("server_name", it) }
         node.alpn?.takeIf { it.isNotBlank() }?.let { alpn ->
             put("alpn", buildJsonArray {
                 alpn.split(',').map { it.trim() }.filter { it.isNotEmpty() }.forEach { add(it) }
@@ -556,6 +573,7 @@ object ConfigGenerator {
             add("X25519")
             add("P256")
         })
+        val isQuic = node.protocol == Protocols.HYSTERIA2 || node.protocol == Protocols.TUIC
         val reality = node.realityPublicKey
         if (reality != null) {
             put("reality", buildJsonObject {
@@ -563,22 +581,31 @@ object ConfigGenerator {
                 put("public_key", reality)
                 node.realityShortId?.let { put("short_id", it) }
             })
+            // sing-box 1.14 强制要求 Reality 客户端开启 uTLS。
+            val fingerprint = (node.clientFingerprint ?: settings.utlsFingerprint)
+                .takeIf { it in Protocols.FINGERPRINTS && it != "off" } ?: "chrome"
+            put("utls", buildJsonObject {
+                put("enabled", true)
+                put("fingerprint", fingerprint)
+            })
         } else {
             // uTLS 只用于基于 TCP 的 TLS。Hysteria2 / TUIC 走 QUIC，文档写明 QUIC 上只有 ECH 有意义。
             val fingerprint = (node.clientFingerprint ?: settings.utlsFingerprint).takeIf { it in Protocols.FINGERPRINTS } ?: "chrome"
-            if (fingerprint != "off" && node.protocol != Protocols.HYSTERIA2 && node.protocol != Protocols.TUIC) {
+            if (fingerprint != "off" && !isQuic) {
                 put("utls", buildJsonObject {
                     put("enabled", true)
                     put("fingerprint", fingerprint)
                 })
             }
-            if (settings.ech) {
-                // 不写死 ECH 配置。核心会向我们的 DoH 查 HTTPS 记录。默认关闭，见 UserSettings。
-                put("ech", buildJsonObject { put("enabled", true) })
+            if (settings.ech || node.echEnabled) {
+                put("ech", buildJsonObject {
+                    put("enabled", true)
+                    node.echQueryServerName?.takeIf { it.isNotBlank() }?.let { put("query_server_name", it) }
+                })
             }
-            if (node.protocol != Protocols.HYSTERIA2 && node.protocol != Protocols.TUIC) {
+            if (!isQuic) {
                 // 分片会改变 ClientHello 的外形。默认关闭，打开后部分服务器会拒连。
-                if (settings.tlsFragment) {
+                if (settings.tlsFragment || node.tlsFragment) {
                     put("fragment", true)
                     put("fragment_fallback_delay", "500ms")
                 }
@@ -588,15 +615,20 @@ object ConfigGenerator {
     }
 
     private fun transport(node: ProxyNode): JsonObject? {
-        val type = node.network ?: return null
+        val type = node.network?.trim()?.lowercase() ?: return null
         if (type.isBlank() || type == "tcp" || type == "raw") return null
         return buildJsonObject {
             put("type", type)
             when (type) {
                 "ws" -> {
                     node.path?.let { put("path", it) }
-                    node.host?.let {
+                    val host = node.host ?: node.sni
+                    host?.let {
                         put("headers", buildJsonObject { put("Host", it) })
+                    }
+                    node.maxEarlyData?.takeIf { it > 0 }?.let { ed ->
+                        put("max_early_data", ed)
+                        put("early_data_header_name", node.earlyDataHeaderName ?: "Sec-WebSocket-Protocol")
                     }
                 }
                 "grpc" -> node.path?.let { put("service_name", it) }
@@ -607,7 +639,7 @@ object ConfigGenerator {
                 "httpupgrade" -> {
                     // 1.14 的 httpupgrade 用字符串 host，不是 http 传输那种数组。
                     node.path?.let { put("path", it) }
-                    node.host?.let { put("host", it) }
+                    (node.host ?: node.sni)?.let { put("host", it) }
                 }
             }
         }
@@ -618,6 +650,7 @@ object ConfigGenerator {
         definedSets: List<BinaryRuleSet>,
         blockQuic: Boolean,
         customRules: List<CustomRule>,
+        resolverTag: String,
     ): JsonObject = buildJsonObject {
         put("rules", buildJsonArray {
             add(buildJsonObject { put("action", "sniff") })
@@ -665,6 +698,7 @@ object ConfigGenerator {
                             put("type", "remote")
                             put("url", ruleSet.httpsUrl)
                             put("update_interval", "24h")
+                            put("download_detour", "proxy")
                         }
                     })
                 }
@@ -674,6 +708,12 @@ object ConfigGenerator {
         // Android 上防环靠平台的 protect(fd)。override_android_vpn 会把我们自己的 VPN 当成上游，形成环路。
         put("auto_detect_interface", true)
         put("override_android_vpn", false)
+        put("default_domain_resolver", resolverTag)
+    }
+
+    private fun isIpLiteral(host: String): Boolean {
+        val bare = host.trim().removePrefix("[").removeSuffix("]")
+        return bare.matches(Regex("^(?:\\d{1,3}\\.){3}\\d{1,3}$")) || bare.contains(':')
     }
 
     private val MUX_PROTOCOLS = setOf(Protocols.VLESS, Protocols.VMESS, Protocols.TROJAN, Protocols.SHADOWSOCKS)

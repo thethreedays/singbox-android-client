@@ -47,6 +47,10 @@ object CustomRoutes {
             return bits in 0..32
         }
         if (!body.contains(':') || body.any { it.isWhitespace() }) return false
+        val validV6 = runCatching {
+            java.net.InetAddress.getByName(body.removePrefix("[").removeSuffix("]")) is java.net.Inet6Address
+        }.getOrDefault(false)
+        if (!validV6) return false
         if (prefix.isEmpty()) return true
         val bits = prefix.toIntOrNull() ?: return false
         return bits in 0..128

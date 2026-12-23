@@ -23,10 +23,12 @@ internal object ClashYamlParser {
         val reasons = LinkedHashSet<String>()
         var inProxies = false
         var current: MutableMap<String, String>? = null
+        var section = ""
 
         fun flush() {
             val map = current ?: return
             current = null
+            section = ""
             if (Transports.rejected(map["network"])) {
                 skipped += 1
                 reasons += Transports.XHTTP_REASON
@@ -56,7 +58,7 @@ internal object ClashYamlParser {
             if (trimmed.startsWith("- ")) {
                 flush()
                 val rest = trimmed.removePrefix("- ").trim()
-                if (rest.contains("&") || rest.contains('*')) {
+                if (rest.startsWith("&") || rest.startsWith("*")) {
                     skipped += 1
                     current = null
                     continue
@@ -66,21 +68,38 @@ internal object ClashYamlParser {
                     current?.putAll(parseFlowMap(rest))
                     flush()
                 } else {
-                    putKey(current, rest)
+                    putKey(current, rest, "")
                 }
             } else {
-                putKey(current, trimmed)
+                val key = trimmed.substringBefore(':').trim()
+                val rawVal = trimmed.substringAfter(':', "").trim()
+                if (rawVal.isEmpty() && key in setOf("ws-opts", "grpc-opts", "reality-opts", "headers", "h2-opts")) {
+                    section = key
+                } else {
+                    putKey(current, trimmed, section)
+                }
             }
         }
         flush()
         return ParseResult(nodes.values.toList(), skipped, reasons.toList())
     }
 
-    private fun putKey(target: MutableMap<String, String>?, text: String) {
+    private fun putKey(target: MutableMap<String, String>?, text: String, section: String) {
         if (target == null || !text.contains(':')) return
         val key = text.substringBefore(':').trim()
-        val value = unquote(text.substringAfter(':').trim())
-        if (key.isNotEmpty() && value != "|" && value != ">") target[key] = value
+        val rawValue = text.substringAfter(':').trim()
+        if (rawValue.startsWith("&") || rawValue.startsWith("*")) return
+        val value = unquote(rawValue)
+        if (key.isEmpty() || value == "|" || value == ">") return
+        val normalized = if (key == "alpn" && value.startsWith("[") && value.endsWith("]")) {
+            value.removePrefix("[").removeSuffix("]")
+                .split(',')
+                .joinToString(",") { unquote(it) }
+        } else {
+            value
+        }
+        target[key] = normalized
+        if (section.isNotEmpty()) target["$section.$key"] = normalized
     }
 
     private fun mapToNode(map: Map<String, String>, factory: NodeFactory): ProxyNode? {
@@ -102,8 +121,20 @@ internal object ClashYamlParser {
             }
             else -> map["password"]
         } ?: return null
-        val realityPublicKey = map["public-key"] ?: map["public_key"] ?: map["pbk"]
-        val realityShortId = map["short-id"] ?: map["short_id"] ?: map["sid"]
+        val network = map["network"]?.trim()?.lowercase()?.ifBlank { null }
+        val rawPath = map["ws-opts.path"] ?: map["path"] ?: map["ws-path"] ?: map["grpc-opts.grpc-service-name"] ?: map["grpc-service-name"] ?: map["service-name"] ?: map["serviceName"]
+        val (cleanPath, edFromPath, edHdrFromPath) = if (network == "ws") {
+            splitWsEarlyData(rawPath)
+        } else {
+            Triple(rawPath, null, null)
+        }
+        val maxEarlyData = (map["ws-opts.max-early-data"] ?: map["max-early-data"])?.toIntOrNull() ?: edFromPath
+        val earlyDataHeader = map["ws-opts.early-data-header-name"] ?: map["early-data-header-name"] ?: edHdrFromPath
+        val rawHost = map["headers.Host"] ?: map["headers.host"] ?: map["host"] ?: map["Host"]
+        val sni = map["sni"] ?: map["servername"] ?: if (network == "ws" || network == "httpupgrade") rawHost else null
+        val host = rawHost ?: if (network == "ws" || network == "httpupgrade") sni else null
+        val realityPublicKey = map["reality-opts.public-key"] ?: map["public-key"] ?: map["public_key"] ?: map["pbk"]
+        val realityShortId = map["reality-opts.short-id"] ?: map["short-id"] ?: map["short_id"] ?: map["sid"]
         val tls = map["tls"].equals("true", true) ||
             map["tls"] == "1" ||
             type == Protocols.TROJAN ||
@@ -118,10 +149,10 @@ internal object ClashYamlParser {
             port = map["port"]?.toIntOrNull() ?: return null,
             secret = secret,
             method = map["cipher"] ?: map["method"],
-            network = map["network"],
-            path = map["path"] ?: map["ws-path"] ?: map["grpc-service-name"] ?: map["service-name"] ?: map["serviceName"],
-            host = map["host"] ?: map["Host"] ?: map["sni"],
-            sni = map["sni"] ?: map["servername"],
+            network = network,
+            path = cleanPath,
+            host = host,
+            sni = sni,
             alpn = map["alpn"],
             flow = map["flow"],
             congestion = map["congestion-control"] ?: map["congestion_control"],
@@ -133,6 +164,8 @@ internal object ClashYamlParser {
             alterId = map["alterId"]?.toIntOrNull() ?: map["alter-id"]?.toIntOrNull() ?: map["aid"]?.toIntOrNull() ?: 0,
             obfs = map["obfs"],
             obfsPassword = map["obfs-password"] ?: map["obfs_password"],
+            maxEarlyData = maxEarlyData,
+            earlyDataHeaderName = earlyDataHeader,
         )
     }
 }

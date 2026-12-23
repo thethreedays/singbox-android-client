@@ -53,12 +53,28 @@ object ProfileEditor {
         val ewma = current.ewmaMs.filterKeys { it in ordered }
         val recommended = current.recommendedNodeId?.takeIf { it in ordered }
         val selected = current.selectedNodeId?.takeIf { it in ordered }
+        val favorites = current.favoriteIds.filter { it in ordered }
+        val pinned = current.pinnedNodeIds.filter { it in ordered }
+        val chain = current.chain.filter { it in ordered }
+        val groups = current.groups.map { group ->
+            val kept = group.nodeIds.filter { it in ordered }
+            group.copy(
+                nodeIds = kept,
+                activeNodeId = group.activeNodeId?.takeIf { it in kept },
+            )
+        }
+        val activeGroupId = current.activeGroupId?.takeIf { id -> groups.any { it.id == id && it.nodeIds.isNotEmpty() } }
         val snapshot = current.copy(
             subscriptions = subscriptions,
             nodes = ordered.values.toList(),
             selectedNodeId = selected,
             recommendedNodeId = recommended,
             ewmaMs = ewma,
+            favoriteIds = favorites,
+            pinnedNodeIds = pinned,
+            chain = chain,
+            groups = groups,
+            activeGroupId = activeGroupId,
         )
         return snapshot to MergeStats(added, removed, unchanged)
     }

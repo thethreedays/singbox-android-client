@@ -65,9 +65,21 @@ class PanelHttp {
                 }
                 val code = connection.responseCode
                 if (code in 300..399) {
+                    if (method.equals("POST", true)) {
+                        throw PanelParseException("面板登录不允许重定向，请填写最终地址")
+                    }
                     val location = connection.getHeaderField("Location")
                         ?: throw PanelParseException("重定向缺少地址")
-                    current = URL(URL(current), location).toString()
+                    val nextUrl = URL(URL(current), location)
+                    val curUrl = URL(current)
+                    val sameOrigin = curUrl.protocol.equals(nextUrl.protocol, true) &&
+                        curUrl.host.equals(nextUrl.host, true) &&
+                        (if (curUrl.port == -1) curUrl.defaultPort else curUrl.port) ==
+                        (if (nextUrl.port == -1) nextUrl.defaultPort else nextUrl.port)
+                    if (!sameOrigin && authorization != null) {
+                        throw PanelParseException("面板接口拒绝跨源重定向")
+                    }
+                    current = nextUrl.toString()
                     redirects += 1
                     continue
                 }
