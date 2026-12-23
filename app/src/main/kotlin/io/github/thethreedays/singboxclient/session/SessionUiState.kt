@@ -19,6 +19,9 @@ data class NodeRow(
     val favorite: Boolean = false,
     val region: String = "",
     val latencyMs: Double? = null,
+    val pinned: Boolean = false,
+    val timedOut: Boolean = false,
+    val subscription: String = "",
 )
 
 @Immutable
@@ -27,6 +30,10 @@ data class SubscriptionRow(
     val name: String,
     val detail: String,
     val remote: Boolean,
+    val usedBytes: Long = 0,
+    val totalBytes: Long = 0,
+    val expireEpochSec: Long? = null,
+    val fetchMode: String = "",
 )
 
 @Immutable
@@ -43,14 +50,10 @@ data class ProfileRow(val id: String, val name: String, val active: Boolean)
 @Immutable
 data class GroupRow(val id: String, val name: String, val kind: String, val members: Int)
 
-@Immutable
-data class DayTraffic(val day: Long, val up: Long, val down: Long, val nodes: List<NodeTraffic>)
-
-@Immutable
-data class NodeTraffic(val nodeId: String, val name: String, val up: Long, val down: Long)
-
 data class SessionUiState(
     val busy: Boolean = false,
+    /** 第一次读配置册完成之前为 false。导入时的 busy 不能拿来挡引导页，否则每次刷新都会闪回启动页。 */
+    val loaded: Boolean = false,
     val testing: Boolean = false,
     val message: String? = null,
     val libboxLinked: Boolean = false,
@@ -68,6 +71,10 @@ data class SessionUiState(
     val theme: String = "system",
     val language: String = "system",
     val powerSaver: Boolean = true,
+    val notificationsEnabled: Boolean = true,
+    val webContentBlocking: Boolean = false,
+    val diagnosing: Boolean = false,
+    val diagnostics: List<io.github.thethreedays.singboxclient.session.DiagStep> = emptyList(),
     val utlsFingerprint: String = "chrome",
     val ech: Boolean = false,
     val postQuantum: Boolean = true,
@@ -86,7 +93,6 @@ data class SessionUiState(
     val autoConnectUntrusted: Boolean = false,
     val useRawConfig: Boolean = false,
     val panelNotices: List<String> = emptyList(),
-    val duressSet: Boolean = false,
     val alwaysOn: Boolean = false,
     val blockWithoutVpn: Boolean = false,
     val captivePortal: Boolean = false,
@@ -103,4 +109,17 @@ data class SessionUiState(
     val panelEmail: String? = null,
     val panelPlan: String? = null,
     val panelUsage: String? = null,
+    val globalMode: Boolean = false,
+    val tunEnabled: Boolean = true,
+    val shareLan: Boolean = false,
+    val shareLanPort: Int = 10808,
+    /** 仅本地代理连上后给首页复制的地址。全隧道时为空。 */
+    val proxyEndpoint: String = "",
+    val subscriptionFetchMode: String = "auto",
+    val subscriptionUserAgent: String = "default",
+    val urlTestUrl: String = "https://www.gstatic.com/generate_204",
+    val dnsUpstream: String = "https://1.1.1.1/dns-query",
+    val activeGroupId: String? = null,
+    val exitLooking: Boolean = false,
+    val exitLookup: String? = null,
 )

@@ -29,6 +29,8 @@ android {
             // R8 全模式压缩发布包。调试包不压缩，方便看崩溃栈。
             isMinifyEnabled = true
             isShrinkResources = true
+            // 本地验收用调试证书签名，CI 仍只跑 assembleDebug。
+            signingConfig = signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -57,6 +59,10 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+        jniLibs {
+            // 压缩进 APK。安装时再解压，解压后的 ELF 仍按 16 KB 对齐。
+            useLegacyPackaging = true
         }
     }
     testOptions {
@@ -111,6 +117,7 @@ dependencies {
     implementation(project(":tunnel"))
     if (rootProject.file("core-libbox/libs/libbox.aar").exists()) {
         implementation(project(":core-libbox"))
+        implementation(files("../core-libbox/libs/libbox.aar"))
     } else {
         implementation(project(":core-stub"))
     }
@@ -121,6 +128,8 @@ dependencies {
     implementation(libs.androidx.compose.icons)
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.activity.compose)
+    // 生物识别把 Fragment 拉到 1.2.5。Activity Result 需要至少 1.3，否则发布包的 lintVital 会失败。
+    implementation(libs.androidx.fragment)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.core.ktx)
@@ -137,4 +146,7 @@ dependencies {
     debugImplementation(libs.leakcanary)
     implementation(libs.androidx.profileinstaller)
     testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
+    testImplementation(libs.kotlinx.coroutines.android)
 }

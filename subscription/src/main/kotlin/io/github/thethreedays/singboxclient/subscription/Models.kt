@@ -54,6 +54,12 @@ data class ProxyNode(
      * 只有用户打开跳跃开关才写进配置。单端口更兼容，所以默认不用这段。
      */
     val hopPorts: String? = null,
+    /** 旧版 VMess 的 alterId。0 是现行默认，非 0 才写进节点身份。 */
+    val alterId: Int = 0,
+    /** Hysteria2 混淆类型，例如 salamander。空表示节点没有混淆。 */
+    val obfs: String? = null,
+    /** Hysteria2 混淆密码。只跟节点走，不写进 toString。 */
+    val obfsPassword: String? = null,
 ) {
     /** 给 sing-box 用的出站标签。取哈希前缀，日志里出现标签时看不出密码。 */
     val tag: String get() = "n-" + id.take(16)
@@ -111,6 +117,37 @@ data class UserSettings(
     /** 0 表示不写。Hysteria2 没填带宽时用核心自己的默认，不替用户猜一条带宽。 */
     val hysteriaUpMbps: Int = 0,
     val hysteriaDownMbps: Int = 0,
+    /**
+     * 全局模式默认关闭。打开后不再按规则直连，流量都进 proxy。
+     * DNS 劫持和拦截规则仍保留，避免查询和被拦域名漏出去。
+     */
+    val globalMode: Boolean = false,
+    /**
+     * TUN 全隧道默认开启。关掉后只在本机开 mixed 代理，不建虚拟网卡，也不改系统路由。
+     * 旧配置没有这个字段时仍按全隧道读入，安全默认不变。
+     */
+    val tunEnabled: Boolean = true,
+    /**
+     * 局域网共享默认关闭。打开后才在 0.0.0.0 上开 mixed 入站，
+     * 同一网络里的设备才能把代理指过来。默认关掉，安全基线不变。
+     */
+    val shareLan: Boolean = false,
+    /** 共享端口。只在 [shareLan] 打开时写入配置。 */
+    val shareLanPort: Int = 10808,
+    /**
+     * 订阅拉取默认自动：先直连，失败且隧道或本地代理可用时再走代理。
+     * 仅直连和仅代理都按用户选择，失败时不偷偷改道。
+     */
+    val subscriptionFetchMode: String = FetchPolicy.AUTO,
+    /** 订阅 User-Agent。默认用本应用自己的标识，需要时再换成 sing-box 或 clash-meta。 */
+    val subscriptionUserAgent: String = FetchPolicy.UA_DEFAULT,
+    /** 延迟探测地址。必须是 HTTPS，默认仍是原来的 gstatic 204。 */
+    val urlTestUrl: String = LatencyEndpoint.GOOGLE,
+    /**
+     * 加密 DNS 上游。空或默认值保持原来的 Cloudflare DoH。
+     * 只接受 https:// 与 tls://，明文 DNS 在写入前就会被拒绝。
+     */
+    val dnsUpstream: String = DnsUpstream.CLOUDFLARE,
 )
 
 @Serializable
@@ -122,6 +159,13 @@ data class StoredSubscription(
     val lastModified: String? = null,
     val nodeIds: List<String> = emptyList(),
     val updatedAtEpochMs: Long = 0,
+    /** 来自 Subscription-Userinfo。没有这个头时保持空，界面不画进度条。 */
+    val uploadBytes: Long = 0,
+    val downloadBytes: Long = 0,
+    val totalBytes: Long = 0,
+    val expireEpochSec: Long? = null,
+    /** 空表示跟随当前配置的全局拉取方式。 */
+    val fetchMode: String = "",
 )
 
 @Serializable
@@ -141,6 +185,10 @@ data class ProfileSnapshot(
     val groups: List<PolicyGroup> = emptyList(),
     /** 收藏的节点 id。只影响排序，不改变选中的出站。 */
     val favoriteIds: List<String> = emptyList(),
+    /** 置顶的节点 id。列表最上面单独一组，刷新订阅后仍然保留。 */
+    val pinnedNodeIds: List<String> = emptyList(),
+    /** 当前启用的策略组。空表示按节点或自动选择。 */
+    val activeGroupId: String? = null,
     /** 用户规则。默认空，所以仍然是全隧道。 */
     val customRules: List<CustomRule> = emptyList(),
     val hosts: List<HostOverride> = emptyList(),
@@ -170,7 +218,22 @@ data class StoredRuleSet(
 data class ParseResult(
     val nodes: List<ProxyNode>,
     val skipped: Int,
+    /** 跳过原因给界面看。不含服务器或密钥。 */
+    val skipReasons: List<String> = emptyList(),
 )
+
+internal object Transports {
+    const val XHTTP_REASON = "不支持 xhttp 传输"
+
+    fun rejected(network: String?): Boolean {
+        val type = network?.trim()?.lowercase().orEmpty()
+        return type == "xhttp" || type == "splithttp"
+    }
+
+    fun pathOf(values: Map<String, String>): String? =
+        values["path"] ?: values["serviceName"] ?: values["service-name"] ?: values["service_name"]
+            ?: values["grpc-service-name"]
+}
 
 data class MergeStats(
     val added: Int,

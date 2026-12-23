@@ -8,19 +8,18 @@ import android.net.VpnService
 import android.os.Build
 import android.system.OsConstants
 import io.github.thethreedays.singboxclient.core.Cidr
+import io.github.thethreedays.singboxclient.core.ConnectionOwnerIds
 import io.github.thethreedays.singboxclient.core.LogRedactor
 import io.github.thethreedays.singboxclient.core.PlatformBridge
 import io.github.thethreedays.singboxclient.core.TunSpec
 import io.nekohasekai.libbox.ConnectionOwner
-import io.nekohasekai.libbox.DNSModeDisabled
-import io.nekohasekai.libbox.InterfaceTypeCellular
-import io.nekohasekai.libbox.InterfaceTypeEthernet
-import io.nekohasekai.libbox.InterfaceTypeOther
-import io.nekohasekai.libbox.InterfaceTypeWIFI
-import io.nekohasekai.libbox.InterfaceUpdateListenerRef
-import io.nekohasekai.libbox.NeighborUpdateListenerRef
+import io.nekohasekai.libbox.InterfaceUpdateListener
+import io.nekohasekai.libbox.Libbox
+import io.nekohasekai.libbox.NeighborUpdateListener
+import io.nekohasekai.libbox.NetworkInterfaceIterator
 import io.nekohasekai.libbox.Notification
 import io.nekohasekai.libbox.PlatformInterface
+import io.nekohasekai.libbox.StringIterator
 import io.nekohasekai.libbox.TunOptions
 import io.nekohasekai.libbox.WIFIState
 import java.net.InetSocketAddress
@@ -31,8 +30,7 @@ import io.nekohasekai.libbox.NetworkInterface as LibboxNetworkInterface
  * libbox 的平台回调，行为对齐官方 Android 客户端，但默认策略更严：
  * 不按应用分流，不读 Wi-Fi 名称，不把核心通知原文推到系统栏。
  *
- * 绑定的是 sing-box v1.14.9 经 SagerNet gomobile 生成的 Kotlin API。
- * 若编译器提示某个 `*Ref` 类型不存在，去掉 Ref 后缀即可，那是 gomobile 版本差异。
+ * 绑定的是 sing-box v1.14.9 经 SagerNet gomobile 生成的 Java API。
  */
 internal class LibboxPlatform(
     private val context: Context,
@@ -41,7 +39,7 @@ internal class LibboxPlatform(
     @Volatile
     private var tunName: String = ""
 
-    private var interfaceListener: InterfaceUpdateListenerRef? = null
+    private var interfaceListener: InterfaceUpdateListener? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     override fun usePlatformAutoDetectInterfaceControl(): Boolean = true
@@ -54,30 +52,42 @@ internal class LibboxPlatform(
     override fun openTun(options: TunOptions): Int {
         if (VpnService.prepare(context) != null) error("缺少 VPN 权限")
         val addresses = ArrayList<Cidr>()
-        for (prefix in options.inet4Address) {
-            addresses += Cidr(prefix.address, prefix.prefix)
+        options.inet4Address.forEachPrefix { prefix ->
+            addresses += Cidr(prefix.address(), prefix.prefix())
         }
-        for (prefix in options.inet6Address) {
-            addresses += Cidr(prefix.address, prefix.prefix)
+        options.inet6Address.forEachPrefix { prefix ->
+            addresses += Cidr(prefix.address(), prefix.prefix())
         }
         val routes = ArrayList<Cidr>()
         val excludes = ArrayList<Cidr>()
         if (options.autoRoute) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                for (prefix in options.inet4RouteAddress) routes += Cidr(prefix.address, prefix.prefix)
-                for (prefix in options.inet6RouteAddress) routes += Cidr(prefix.address, prefix.prefix)
-                for (prefix in options.inet4RouteExcludeAddress) excludes += Cidr(prefix.address, prefix.prefix)
-                for (prefix in options.inet6RouteExcludeAddress) excludes += Cidr(prefix.address, prefix.prefix)
+                options.inet4RouteAddress.forEachPrefix { prefix ->
+                    routes += Cidr(prefix.address(), prefix.prefix())
+                }
+                options.inet6RouteAddress.forEachPrefix { prefix ->
+                    routes += Cidr(prefix.address(), prefix.prefix())
+                }
+                options.inet4RouteExcludeAddress.forEachPrefix { prefix ->
+                    excludes += Cidr(prefix.address(), prefix.prefix())
+                }
+                options.inet6RouteExcludeAddress.forEachPrefix { prefix ->
+                    excludes += Cidr(prefix.address(), prefix.prefix())
+                }
             } else {
-                for (prefix in options.inet4RouteRange) routes += Cidr(prefix.address, prefix.prefix)
-                for (prefix in options.inet6RouteRange) routes += Cidr(prefix.address, prefix.prefix)
+                options.inet4RouteRange.forEachPrefix { prefix ->
+                    routes += Cidr(prefix.address(), prefix.prefix())
+                }
+                options.inet6RouteRange.forEachPrefix { prefix ->
+                    routes += Cidr(prefix.address(), prefix.prefix())
+                }
             }
         }
         val dns = ArrayList<String>()
         // dnsMode 在 1.14 里是字符串。disabled 表示核心明确不要我们改系统 DNS，那种配置我们的策略层仍会补上劫持地址。
-        if (options.dnsMode != DNSModeDisabled) {
+        if (options.dnsMode?.value != Libbox.DNSModeDisabled) {
             runCatching {
-                for (server in options.dnsServerAddress) dns += server
+                options.dnsServerAddress.forEachString { server -> dns += server }
             }
         }
         // includePackage / excludePackage 故意不传给系统。按应用排除就不是全隧道。
@@ -101,21 +111,23 @@ internal class LibboxPlatform(
         destinationPort: Int,
     ): ConnectionOwner {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) error("查找连接归属需要 Android 10")
-        val uid = context.getSystemService(ConnectivityManager::class.java).getConnectionOwnerUid(
-            ipProtocol,
-            InetSocketAddress(sourceAddress, sourcePort),
-            InetSocketAddress(destinationAddress, destinationPort),
+        val uid = ConnectionOwnerIds.requireUid(
+            context.getSystemService(ConnectivityManager::class.java).getConnectionOwnerUid(
+                ipProtocol,
+                InetSocketAddress(sourceAddress, sourcePort),
+                InetSocketAddress(destinationAddress, destinationPort),
+            ),
         )
         val packages = context.packageManager.getPackagesForUid(uid)?.toList().orEmpty()
-        return ConnectionOwner(
-            userId = uid,
-            userName = packages.firstOrNull().orEmpty(),
-            processPath = "",
-            androidPackageNames = packages,
-        )
+        return ConnectionOwner().apply {
+            userId = uid
+            userName = packages.firstOrNull().orEmpty()
+            processPath = ""
+            setAndroidPackageNames(stringIteratorOf(packages))
+        }
     }
 
-    override fun startDefaultInterfaceMonitor(listener: InterfaceUpdateListenerRef?) {
+    override fun startDefaultInterfaceMonitor(listener: InterfaceUpdateListener?) {
         interfaceListener = listener
         val connectivity = context.getSystemService(ConnectivityManager::class.java)
         val callback = object : ConnectivityManager.NetworkCallback() {
@@ -134,7 +146,7 @@ internal class LibboxPlatform(
         connectivity.registerDefaultNetworkCallback(callback)
     }
 
-    override fun closeDefaultInterfaceMonitor(listener: InterfaceUpdateListenerRef?) {
+    override fun closeDefaultInterfaceMonitor(listener: InterfaceUpdateListener?) {
         networkCallback?.let { callback ->
             runCatching {
                 context.getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(callback)
@@ -142,10 +154,9 @@ internal class LibboxPlatform(
         }
         networkCallback = null
         interfaceListener = null
-        listener?.close()
     }
 
-    override fun getInterfaces(): List<LibboxNetworkInterface> {
+    override fun getInterfaces(): NetworkInterfaceIterator {
         val connectivity = context.getSystemService(ConnectivityManager::class.java)
         val byName = runCatching { NetworkInterface.getNetworkInterfaces().toList().associateBy { it.name } }
             .getOrDefault(emptyMap())
@@ -157,29 +168,31 @@ internal class LibboxPlatform(
             val capabilities = connectivity.getNetworkCapabilities(network) ?: continue
             val javaInterface = byName[name]
             val type = when {
-                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> InterfaceTypeWIFI
-                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> InterfaceTypeCellular
-                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> InterfaceTypeEthernet
-                else -> InterfaceTypeOther
+                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> Libbox.InterfaceTypeWIFI
+                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> Libbox.InterfaceTypeCellular
+                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> Libbox.InterfaceTypeEthernet
+                else -> Libbox.InterfaceTypeOther
             }
             var flags = 0
             if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
                 flags = flags or OsConstants.IFF_UP or OsConstants.IFF_RUNNING
             }
             if (javaInterface?.isLoopback == true) flags = flags or OsConstants.IFF_LOOPBACK
-            result += LibboxNetworkInterface(
-                index = javaInterface?.index ?: 0,
-                mtu = runCatching { javaInterface?.mtu ?: 0 }.getOrDefault(0),
-                name = name,
-                addresses = javaInterface?.interfaceAddresses?.map { "${it.address.hostAddress}/${it.networkPrefixLength}" }.orEmpty(),
-                flags = flags,
-                type = type,
-                dnsServer = link.dnsServers.mapNotNull { it.hostAddress },
-                gateway = link.routes.mapNotNull { it.gateway?.hostAddress },
-                metered = !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED),
-            )
+            result += LibboxNetworkInterface().apply {
+                index = javaInterface?.index ?: 0
+                mtu = runCatching { javaInterface?.mtu ?: 0 }.getOrDefault(0)
+                this.name = name
+                addresses = stringIteratorOf(
+                    javaInterface?.interfaceAddresses?.map { "${it.address.hostAddress}/${it.networkPrefixLength}" }.orEmpty(),
+                )
+                this.flags = flags
+                this.type = type
+                dnsServer = stringIteratorOf(link.dnsServers.mapNotNull { it.hostAddress })
+                gateway = stringIteratorOf(link.routes.mapNotNull { it.gateway?.hostAddress })
+                metered = !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+            }
         }
-        return result
+        return networkInterfaceIteratorOf(result)
     }
 
     override fun underNetworkExtension(): Boolean = false
@@ -206,11 +219,9 @@ internal class LibboxPlatform(
 
     override fun cancelNotification(identifier: String, typeID: Int) = Unit
 
-    override fun startNeighborMonitor(listener: NeighborUpdateListenerRef?) = Unit
+    override fun startNeighborMonitor(listener: NeighborUpdateListener?) = Unit
 
-    override fun closeNeighborMonitor(listener: NeighborUpdateListenerRef?) {
-        listener?.close()
-    }
+    override fun closeNeighborMonitor(listener: NeighborUpdateListener?) = Unit
 
     override fun registerMyInterface(name: String) {
         tunName = name
@@ -225,7 +236,7 @@ internal class LibboxPlatform(
     override fun openShellSession(
         user: io.nekohasekai.libbox.PlatformUser,
         command: String,
-        environ: List<String>,
+        environ: StringIterator,
         term: String,
         rows: Int,
         cols: Int,

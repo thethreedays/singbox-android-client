@@ -28,6 +28,8 @@ data class ProfileBook(
     val theme: String = "system",
     val language: String = "system",
     val powerSaver: Boolean = true,
+    /** 到期提醒等非前台通知。VPN 运行时的前台通知不受这个开关影响。 */
+    val notificationsEnabled: Boolean = true,
     val leakExitUrl: String = LeakCheck.DEFAULT_EXIT_URL,
     val leakStunHost: String = LeakCheck.DEFAULT_STUN_HOST,
     val leakStunPort: Int = LeakCheck.DEFAULT_STUN_PORT,

@@ -20,12 +20,18 @@ internal object ClashYamlParser {
     fun parse(text: String, factory: NodeFactory = NodeFactory()): ParseResult {
         val nodes = LinkedHashMap<String, ProxyNode>()
         var skipped = 0
+        val reasons = LinkedHashSet<String>()
         var inProxies = false
         var current: MutableMap<String, String>? = null
 
         fun flush() {
             val map = current ?: return
             current = null
+            if (Transports.rejected(map["network"])) {
+                skipped += 1
+                reasons += Transports.XHTTP_REASON
+                return
+            }
             val node = mapToNode(map, factory)
             if (node == null) {
                 if (map["type"] != null) skipped += 1
@@ -67,7 +73,7 @@ internal object ClashYamlParser {
             }
         }
         flush()
-        return ParseResult(nodes.values.toList(), skipped)
+        return ParseResult(nodes.values.toList(), skipped, reasons.toList())
     }
 
     private fun putKey(target: MutableMap<String, String>?, text: String) {
@@ -96,12 +102,15 @@ internal object ClashYamlParser {
             }
             else -> map["password"]
         } ?: return null
+        val realityPublicKey = map["public-key"] ?: map["public_key"] ?: map["pbk"]
+        val realityShortId = map["short-id"] ?: map["short_id"] ?: map["sid"]
         val tls = map["tls"].equals("true", true) ||
             map["tls"] == "1" ||
             type == Protocols.TROJAN ||
             type == Protocols.HYSTERIA2 ||
             type == Protocols.TUIC ||
-            !map["sni"].isNullOrBlank()
+            !map["sni"].isNullOrBlank() ||
+            !realityPublicKey.isNullOrBlank()
         return factory.create(
             name = map["name"].orEmpty(),
             protocol = type,
@@ -110,7 +119,7 @@ internal object ClashYamlParser {
             secret = secret,
             method = map["cipher"] ?: map["method"],
             network = map["network"],
-            path = map["path"] ?: map["ws-path"],
+            path = map["path"] ?: map["ws-path"] ?: map["grpc-service-name"] ?: map["service-name"] ?: map["serviceName"],
             host = map["host"] ?: map["Host"] ?: map["sni"],
             sni = map["sni"] ?: map["servername"],
             alpn = map["alpn"],
@@ -118,6 +127,12 @@ internal object ClashYamlParser {
             congestion = map["congestion-control"] ?: map["congestion_control"],
             tls = tls,
             insecureRequested = map["skip-cert-verify"].equals("true", true),
+            realityPublicKey = realityPublicKey,
+            realityShortId = realityShortId,
+            clientFingerprint = map["client-fingerprint"] ?: map["fingerprint"],
+            alterId = map["alterId"]?.toIntOrNull() ?: map["alter-id"]?.toIntOrNull() ?: map["aid"]?.toIntOrNull() ?: 0,
+            obfs = map["obfs"],
+            obfsPassword = map["obfs-password"] ?: map["obfs_password"],
         )
     }
 }

@@ -28,8 +28,4 @@ object PowerPolicy {
     fun urltestInterval(featureEnabled: Boolean, powerSaveMode: Boolean): String {
         return if (featureEnabled && powerSaveMode) "15m" else "3m"
     }
-
-    fun samplePeriodMs(featureEnabled: Boolean, screenOn: Boolean): Long {
-        return if (featureEnabled && !screenOn) 30_000 else 5_000
-    }
 }

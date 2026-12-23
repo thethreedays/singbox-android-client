@@ -9,6 +9,12 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.security.MessageDigest
 
+/** Android 走 VpnService；Windows 走官方 sing-box 进程自己建的 TUN。安全字段相同，接口名不同。 */
+enum class ConfigPlatform {
+    ANDROID,
+    WINDOWS,
+}
+
 /**
  * 生成 sing-box 1.14 配置。
  *
@@ -32,6 +38,8 @@ object ConfigGenerator {
         hosts: List<HostOverride> = emptyList(),
         rawConfig: String = "",
         useRawConfig: Boolean = false,
+        activeGroupId: String? = null,
+        platform: ConfigPlatform = ConfigPlatform.ANDROID,
     ): String {
         val digest = MessageDigest.getInstance("SHA-256")
         fun add(value: String) {
@@ -58,6 +66,14 @@ object ConfigGenerator {
         add(settings.multipathTcp.toString())
         add(settings.hysteriaUpMbps.toString())
         add(settings.hysteriaDownMbps.toString())
+        add(settings.globalMode.toString())
+        add(settings.tunEnabled.toString())
+        add(settings.shareLan.toString())
+        add(settings.shareLanPort.toString())
+        add(settings.subscriptionFetchMode)
+        add(settings.urlTestUrl)
+        add(settings.dnsUpstream)
+        add(activeGroupId.orEmpty())
         add(probeInterval)
         ruleSets.forEach {
             add(it.tag)
@@ -83,6 +99,7 @@ object ConfigGenerator {
         }
         add(useRawConfig.toString())
         add(rawConfig)
+        add(platform.name)
         return digest.digest().toHex()
     }
 
@@ -99,6 +116,8 @@ object ConfigGenerator {
         hosts: List<HostOverride> = emptyList(),
         rawConfig: String = "",
         useRawConfig: Boolean = false,
+        activeGroupId: String? = null,
+        platform: ConfigPlatform = ConfigPlatform.ANDROID,
     ): String {
         if (useRawConfig) {
             // 关闭时根本不会进这里。打开后仍拒绝 insecure，其余字段按用户原文。
@@ -109,16 +128,23 @@ object ConfigGenerator {
         val exitTag = ChainPlan.exitId(chain, nodes)?.let { id -> nodes.firstOrNull { it.id == id }?.tag }
         val hasProxyOutbound = nodes.any { it.protocol != Protocols.WIREGUARD }
         val selected = nodes.firstOrNull { it.id == selectedNodeId }?.tag
+        val activeGroup = groups.firstOrNull { group ->
+            group.id == activeGroupId && group.kind != PolicyGroup.LOAD_BALANCE && group.nodeIds.isNotEmpty()
+        }
         val defaultTag = when {
             exitTag != null -> exitTag
+            activeGroup != null -> activeGroup.tag
             (autoSelect || selected == null) && hasProxyOutbound -> "auto"
             selected != null -> selected
             else -> nodes.first().tag
         }
         val split = splitDnsActive(settings, ruleSets)
+        // 全局模式仍保留拦截。直连和按规则集分流会把流量送出 proxy，所以这时拿掉。
         val acceptedRules = customRules.filter { CustomRoutes.ruleOk(it) }
+        val routedRules = if (settings.globalMode) acceptedRules.filter { it.outbound == "block" } else acceptedRules
+        val routedSets = if (settings.globalMode) ruleSets.filter { it.outbound == "block" } else ruleSets
         val acceptedHosts = hosts.filter { CustomRoutes.hostOk(it) }
-        val needsDirect = ruleSets.any { it.outbound == "direct" } || split || acceptedRules.any { it.outbound == "direct" }
+        val needsDirect = routedSets.any { it.outbound == "direct" } || split || routedRules.any { it.outbound == "direct" }
         val root = buildJsonObject {
             put("log", buildJsonObject {
                 // warn 而不是 debug：核心的 debug 日志会带上拨号目标，没有排障开关之前不打开。
@@ -126,11 +152,25 @@ object ConfigGenerator {
                 put("timestamp", true)
             })
             put("dns", dns(settings, split, acceptedHosts))
-            put("inbounds", buildJsonArray { add(tunInbound()) })
+            put("inbounds", buildJsonArray {
+                // Windows 仍由桌面端自己决定要不要 TUN。Android 关掉 tunEnabled 时不写 tun 入站。
+                val proxyOnly = platform == ConfigPlatform.ANDROID && !settings.tunEnabled
+                if (!proxyOnly) add(tunInbound(platform))
+                if (proxyOnly) {
+                    // 仅本地代理：默认只听回环。用户明确打开局域网共享后才绑 0.0.0.0。
+                    add(proxyOnlyInbound(settings.shareLan))
+                } else if (settings.shareLan) {
+                    add(lanInbound(settings.shareLanPort))
+                } else if (FetchPolicy.wantsLocalProxy(settings.subscriptionFetchMode)) {
+                    // 订阅走代理时，本机要有一个只听回环的 mixed。不绑 0.0.0.0，局域网基线不变。
+                    add(loopbackInbound(settings.shareLanPort))
+                }
+            })
             put("outbounds", outbounds(nodes, groups, defaultTag, needsDirect, detours, settings, probeInterval))
             val endpointList = endpoints(nodes, detours)
             if (endpointList.isNotEmpty()) put("endpoints", endpointList)
-            put("route", route(ruleSets, settings.blockQuic, acceptedRules))
+            // 分流 DNS 仍要 geosite-cn 的定义。全局模式只是不把它写成路由规则。
+            put("route", route(routedSets, if (split) ruleSets else routedSets, settings.blockQuic, routedRules))
             if (ruleSets.any { it.localPath == null }) {
                 // 没有远程规则集时不落 cache.db。有 .srs 时才记住下载结果，避免每次启动都重新拉。
                 // 不把 DNS 和 FakeIP 写进这个文件：那是访问历史，不该留在磁盘上。
@@ -147,9 +187,39 @@ object ConfigGenerator {
         return root.toString()
     }
 
-    private fun tunInbound(): JsonObject = buildJsonObject {
+    private fun lanInbound(port: Int): JsonObject = buildJsonObject {
+        val safePort = port.takeIf { it in 1024..65535 } ?: 10808
+        put("type", "mixed")
+        put("tag", "mixed-in")
+        // 只在用户打开共享后监听所有网卡。默认配置里没有这一段。
+        put("listen", "0.0.0.0")
+        put("listen_port", safePort)
+    }
+
+    private fun proxyOnlyInbound(shareLan: Boolean): JsonObject = buildJsonObject {
+        put("type", "mixed")
+        put("tag", "mixed-proxy")
+        // 7890 只给仅本地代理模式。没开共享时地址出不了这台设备。
+        put("listen", if (shareLan) "0.0.0.0" else "127.0.0.1")
+        put("listen_port", FetchPolicy.PROXY_ONLY_PORT)
+    }
+
+    private fun loopbackInbound(port: Int): JsonObject = buildJsonObject {
+        val safePort = port.takeIf { it in 1024..65535 } ?: 10808
+        put("type", "mixed")
+        put("tag", "mixed-local")
+        // 只给本机订阅回退用。回环地址出不了这台设备。
+        put("listen", "127.0.0.1")
+        put("listen_port", safePort)
+    }
+
+    private fun tunInbound(platform: ConfigPlatform): JsonObject = buildJsonObject {
         put("type", "tun")
         put("tag", "tun-in")
+        if (platform == ConfigPlatform.WINDOWS) {
+            // Windows 上接口名要稳定，断开后系统路由才能对上同一块 WinTUN 网卡。
+            put("interface_name", "Hangxian")
+        }
         put("address", buildJsonArray {
             add("172.19.0.1/30")
             // 接口上必须有 IPv6 地址，系统才会安装 ::/0。只有 IPv4 时，IPv6 会从物理网卡漏出去。
@@ -158,7 +228,7 @@ object ConfigGenerator {
         // 较大的 TUN MTU 减少用户态读写次数。真正出网的包由核心按路径 MTU 分割。
         put("mtu", 9000)
         put("auto_route", true)
-        // 没被隧道接住的流量直接失败，而不是绕回物理网卡。
+        // 没被隧道接住的流量直接失败，而不是绕回物理网卡。Windows 上 strict_route 还会写防火墙规则。
         put("strict_route", true)
         // mixed：TCP 走系统栈（快），UDP 走 gVisor（兼容）。这是 Android 上官方客户端的同一选择。
         put("stack", "mixed")
@@ -184,10 +254,12 @@ object ConfigGenerator {
     }
 
     private fun dns(settings: UserSettings, split: Boolean, hosts: List<HostOverride>): JsonObject = buildJsonObject {
+        val primary = DnsUpstream.parse(DnsUpstream.normalize(settings.dnsUpstream))!!
+        val racePeer = racePeer(settings, primary)
         put("servers", buildJsonArray {
-            add(doh("doh-cloudflare", "1.1.1.1", "cloudflare-dns.com", if (split) "proxy" else null))
-            if (settings.dnsRace) {
-                add(doh("doh-quad9", "9.9.9.9", "dns.quad9.net", if (split) "proxy" else null))
+            add(encryptedDns("doh-cloudflare", primary, if (split) "proxy" else null))
+            if (racePeer != null) {
+                add(encryptedDns("doh-quad9", racePeer, if (split) "proxy" else null))
             }
             if (split) {
                 // 国内解析只经 direct。查询先在本地按规则集分类，国内解析器看不到其余域名。
@@ -202,7 +274,7 @@ object ConfigGenerator {
                 })
             }
         })
-        put("rules", dnsRules(settings, split, hosts))
+        put("rules", dnsRules(settings, split, hosts, racePeer != null))
         put("final", "doh-cloudflare")
         // prefer_ipv4 仍会解析 AAAA，只是优先用 IPv4。关掉 IPv6 解析并不能代替把 ::/0 送进隧道。
         put("strategy", "prefer_ipv4")
@@ -229,7 +301,29 @@ object ConfigGenerator {
         })
     }
 
-    private fun dnsRules(settings: UserSettings, split: Boolean, hosts: List<HostOverride>): JsonArray = buildJsonArray {
+    private fun encryptedDns(tag: String, upstream: DnsUpstream.Parsed, detour: String?): JsonObject = buildJsonObject {
+        put("type", upstream.kind)
+        put("tag", tag)
+        put("server", upstream.dialHost)
+        put("server_port", upstream.port)
+        if (upstream.kind == "https") put("path", upstream.path)
+        detour?.let { put("detour", it) }
+        put("tls", buildJsonObject {
+            put("enabled", true)
+            put("server_name", upstream.serverName)
+            put("insecure", false)
+        })
+    }
+
+    /** 竞速的第二条必须和主上游不同，而且仍然是加密 DNS。 */
+    private fun racePeer(settings: UserSettings, primary: DnsUpstream.Parsed): DnsUpstream.Parsed? {
+        if (!settings.dnsRace) return null
+        val quad9 = DnsUpstream.parse(DnsUpstream.QUAD9)!!
+        val cloudflare = DnsUpstream.parse(DnsUpstream.CLOUDFLARE)!!
+        return if (primary.dialHost == quad9.dialHost && primary.kind == "https") cloudflare else quad9
+    }
+
+    private fun dnsRules(settings: UserSettings, split: Boolean, hosts: List<HostOverride>, racing: Boolean): JsonArray = buildJsonArray {
         hosts.forEach { host ->
             val kind = if (host.address.contains(':')) "AAAA" else "A"
             add(buildJsonObject {
@@ -258,9 +352,9 @@ object ConfigGenerator {
                 put("server", "doh-cn")
             })
         }
-        if (settings.dnsRace) {
+        if (racing) {
             // 1.14 的 race：两条 evaluate 同时发出，谁先带回可用答案，对应的 respond 就赢，另一条取消。
-            // 这是并行而不是“先等第一条超时再问第二条”。两条都是 DoH，竞速不把查询退回明文。
+            // 这是并行而不是“先等第一条超时再问第二条”。两条都是加密 DNS，竞速不把查询退回明文。
             add(evaluate("doh-cloudflare", "eval-cloudflare"))
             add(evaluate("doh-quad9", "eval-quad9"))
             add(respondIf("eval-cloudflare"))
@@ -305,10 +399,10 @@ object ConfigGenerator {
             put("default", defaultTag)
         })
         if (proxies.isNotEmpty()) {
-            add(urltest("auto", proxies.map { it.tag }, CoreLimits.URLTEST_TOLERANCE_MS, probeInterval))
+            add(urltest("auto", proxies.map { it.tag }, CoreLimits.URLTEST_TOLERANCE_MS, probeInterval, settings.urlTestUrl))
         }
         groups.forEach { group ->
-            groupOutbound(group, nodes, probeInterval)?.let { add(it) }
+            groupOutbound(group, nodes, probeInterval, settings.urlTestUrl)?.let { add(it) }
         }
         proxies.forEach { add(outbound(it, detours[it.tag], settings)) }
         add(buildJsonObject {
@@ -324,24 +418,24 @@ object ConfigGenerator {
         }
     }
 
-    private fun urltest(tag: String, members: List<String>, tolerance: Int, interval: String): JsonObject = buildJsonObject {
+    private fun urltest(tag: String, members: List<String>, tolerance: Int, interval: String, url: String): JsonObject = buildJsonObject {
         put("type", "urltest")
         put("tag", tag)
         put("outbounds", buildJsonArray { members.forEach { add(it) } })
         // 核心自己的 URLTest。tolerance 就是迟滞：新节点必须快过这个差值才切换，避免来回抖动。
-        put("url", "https://www.gstatic.com/generate_204")
+        put("url", LatencyEndpoint.normalize(url))
         put("interval", interval)
         put("tolerance", tolerance)
         put("idle_timeout", "30m")
     }
 
-    private fun groupOutbound(group: PolicyGroup, nodes: List<ProxyNode>, interval: String): JsonObject? {
+    private fun groupOutbound(group: PolicyGroup, nodes: List<ProxyNode>, interval: String, url: String): JsonObject? {
         val members = group.nodeIds.mapNotNull { id -> nodes.firstOrNull { it.id == id } }
         if (members.isEmpty()) return null
         return when (group.kind) {
             PolicyGroup.URLTEST -> {
                 val tags = members.filter { it.protocol != Protocols.WIREGUARD }.map { it.tag }
-                if (tags.isEmpty()) null else urltest(group.tag, tags, group.toleranceMs, interval)
+                if (tags.isEmpty()) null else urltest(group.tag, tags, group.toleranceMs, interval, url)
             }
             PolicyGroup.FALLBACK -> {
                 // 1.14 没有 fallback 出站。用 selector 保持用户给的顺序，default 是测通的第一个。
@@ -404,6 +498,14 @@ object ConfigGenerator {
                 }
                 if (settings.hysteriaUpMbps > 0) put("up_mbps", settings.hysteriaUpMbps.coerceAtMost(10_000))
                 if (settings.hysteriaDownMbps > 0) put("down_mbps", settings.hysteriaDownMbps.coerceAtMost(10_000))
+                val obfs = node.obfs
+                if (!obfs.isNullOrBlank()) {
+                    // 混淆只在节点自己写明时带上。猜一个类型会让对端直接拒连。
+                    put("obfs", buildJsonObject {
+                        put("type", obfs)
+                        node.obfsPassword?.let { put("password", it) }
+                    })
+                }
             }
             Protocols.TUIC -> {
                 put("uuid", node.secret.substringBefore(':'))
@@ -413,7 +515,7 @@ object ConfigGenerator {
             Protocols.VMESS -> {
                 put("uuid", node.secret)
                 put("security", node.method ?: "auto")
-                put("alter_id", 0)
+                put("alter_id", node.alterId)
             }
             else -> {
                 put("uuid", node.secret)
@@ -502,11 +604,21 @@ object ConfigGenerator {
                     node.host?.let { put("host", buildJsonArray { add(it) }) }
                     node.path?.let { put("path", it) }
                 }
+                "httpupgrade" -> {
+                    // 1.14 的 httpupgrade 用字符串 host，不是 http 传输那种数组。
+                    node.path?.let { put("path", it) }
+                    node.host?.let { put("host", it) }
+                }
             }
         }
     }
 
-    private fun route(ruleSets: List<BinaryRuleSet>, blockQuic: Boolean, customRules: List<CustomRule>): JsonObject = buildJsonObject {
+    private fun route(
+        ruleSets: List<BinaryRuleSet>,
+        definedSets: List<BinaryRuleSet>,
+        blockQuic: Boolean,
+        customRules: List<CustomRule>,
+    ): JsonObject = buildJsonObject {
         put("rules", buildJsonArray {
             add(buildJsonObject { put("action", "sniff") })
             // 端口 53 和 dns_address 都交给核心，系统解析器看不到查询。
@@ -538,9 +650,9 @@ object ConfigGenerator {
                 })
             }
         })
-        if (ruleSets.isNotEmpty()) {
+        if (definedSets.isNotEmpty()) {
             put("rule_set", buildJsonArray {
-                ruleSets.forEach { ruleSet ->
+                definedSets.forEach { ruleSet ->
                     val path = ruleSet.localPath
                     add(buildJsonObject {
                         put("format", "binary")

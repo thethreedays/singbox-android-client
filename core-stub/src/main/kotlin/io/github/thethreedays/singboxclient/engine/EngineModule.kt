@@ -47,4 +47,6 @@ internal class StubBoxEngine : BoxEngine {
     override suspend fun urlTest(outboundTag: String): Boolean = false
 
     override suspend fun closeConnection(id: String): Boolean = false
+
+    override suspend fun selectOutbound(group: String, outbound: String): Boolean = false
 }

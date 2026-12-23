@@ -63,12 +63,12 @@ class HangxianScreenshots {
                 {},
                 {},
                 {},
-                it,
+                modifier = it,
             )
         }
     }
 
-    @Test fun homeDark() = shot("02-home-dark", dark = true) { TabFrame(0) { HomeScreen(darkHome, {}, {}, {}, it) } }
+    @Test fun homeDark() = shot("02-home-dark", dark = true) { TabFrame(0) { HomeScreen(darkHome, {}, {}, {}, modifier = it) } }
 
     @Test fun nodes() = shot("03-nodes") {
         TabFrame(2) {
@@ -93,8 +93,10 @@ class HangxianScreenshots {
     @Test fun settings() = shot("05-settings") {
         SettingsScreen(
             state = lightHome,
-            onFakeIp = {}, onDnsRace = {}, onInterval = {}, onAppLock = {}, onSecure = {},
-            onTheme = {}, onLanguage = {}, onPower = {}, onTls = { _, _, _ -> }, onBack = {},
+            onInterval = {}, onAppLock = {}, onSecure = {},
+            onTheme = {}, onLanguage = {}, onPower = {},
+            onNotifications = {}, onRequestNotifications = {}, onAddTile = {}, tileHint = false,
+            onOpenAdvanced = {}, onOpenDiagnostics = {}, onBack = {},
         )
     }
 
@@ -126,16 +128,12 @@ class HangxianScreenshots {
         TabFrame(4) {
             MoreMenu(
                 groups = listOf(
-                    "记录" to listOf("日志" to {}, "规则集" to {}),
-                    "检查" to listOf("机场面板" to {}, "安全" to {}, "性能" to {}, "日常" to {}, "泄漏自检" to {}),
-                    "配置" to listOf(
-                        "链式代理" to {}, "策略组" to {}, "多配置" to {},
-                        "手动添加节点" to {}, "扫描二维码" to {}, "加密备份" to {},
-                    ),
+                    "记录" to listOf("日志" to {}),
+                    "安全与连接诊断" to listOf("安全" to {}, "连接诊断" to {}, "泄漏自检" to {}),
+                    "规则与代理" to listOf("规则集" to {}, "链式代理" to {}, "策略组" to {}, "多配置" to {}),
+                    "工具" to listOf("机场面板" to {}, "日常" to {}, "加密备份" to {}),
                 ),
                 settings = "设置" to {},
-                shareNames = emptyList(),
-                onShare = {},
                 modifier = it,
             )
         }

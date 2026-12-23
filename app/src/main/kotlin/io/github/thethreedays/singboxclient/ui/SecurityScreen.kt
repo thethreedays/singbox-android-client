@@ -1,10 +1,8 @@
 package io.github.thethreedays.singboxclient.ui
 
-import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Build
-import android.os.PersistableBundle
 import android.provider.Settings
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -159,28 +157,6 @@ private fun StatusLine(label: String, value: String, warn: Boolean) {
     }
 }
 
-@Composable
-fun DuressUnlock(session: SessionController, onBack: () -> Unit) {
-    var pin by rememberSaveable { mutableStateOf("") }
-    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(tx("如果有人强迫你打开应用，输入胁迫密码会清除数据，而不是解锁。", "If someone forces you to open the app, the duress PIN wipes data instead of unlocking."))
-        SecretInput {
-            InputField(
-                pin,
-                { pin = it.filter(Char::isDigit).take(12) },
-                label = tx("胁迫密码", "Duress PIN"),
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
-            )
-        }
-        PrimaryButton(tx("确认", "Confirm")) {
-            if (!session.submitDuress(pin)) pin = ""
-        }
-        BackButton(onBack)
-    }
-}
-
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun SecretInput(content: @Composable () -> Unit) {
@@ -230,15 +206,5 @@ fun PerformanceScreen(session: SessionController, state: SessionUiState, modifie
 object ClipboardHygiene {
     fun clear(clipboard: ClipboardManager) {
         if (Build.VERSION.SDK_INT >= 28) clipboard.clearPrimaryClip()
-    }
-
-    fun sensitive(label: String, text: String): ClipData {
-        val clip = ClipData.newPlainText(label, text)
-        if (Build.VERSION.SDK_INT >= 33) {
-            val extras = PersistableBundle()
-            extras.putBoolean("android.content.extra.IS_SENSITIVE", true)
-            clip.description.extras = extras
-        }
-        return clip
     }
 }

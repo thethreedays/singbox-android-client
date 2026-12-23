@@ -5,6 +5,7 @@ plugins {
     alias(libs.plugins.kotlin.jvm) apply false
     alias(libs.plugins.kotlin.compose) apply false
     alias(libs.plugins.kotlin.serialization) apply false
+    alias(libs.plugins.compose.desktop) apply false
 }
 
 // core-api 和 subscription 必须能在没有 Android SDK 的 JVM 上测试。

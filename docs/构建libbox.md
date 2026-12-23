@@ -6,7 +6,7 @@ GitHub Release 里没有单独的、可核验来源的 `libbox.aar`，只有官�
 
 ## 自己构建
 
-脚本：`scripts/build-libbox.sh`。它只克隆 `https://github.com/SagerNet/sing-box` 的标签 `v1.14.9`，再跑上游自己的 `cmd/internal/build_libbox`。
+脚本：`scripts/build-libbox.sh`。它只克隆 `https://github.com/SagerNet/sing-box` 的标签 `v1.14.9`，再跑上游自己的 `cmd/internal/build_libbox -target android -platform android/arm64`。产物只含 `arm64-v8a`。上游非调试构建已经去掉符号表和调试信息。
 
 需要：
 

@@ -56,50 +56,61 @@ fun SecretGate(
     var unlocked by rememberSaveable(enabled) { mutableStateOf(!enabled) }
     ProtectWindow(enabled)
     if (!unlocked) {
-        LockPanel(onUnlocked = { unlocked = true }, title = "再次确认后才能查看")
+        LockPanel(onUnlocked = { unlocked = true }, title = phrase("再次确认后才能查看"))
     } else {
         content()
     }
 }
+
+private var secureHolds = 0
 
 @Composable
 fun ProtectWindow(secret: Boolean) {
     val activity = LocalContext.current as? FragmentActivity ?: return
     DisposableEffect(secret) {
         val window = activity.window
-        if (secret) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        if (Build.VERSION.SDK_INT >= 33) activity.setRecentsScreenshotEnabled(!secret)
+        if (secret) {
+            // 分享页会再要一次 FLAG_SECURE。计数归零前不能清掉，否则设置里的防截屏会被分享页关掉。
+            secureHolds += 1
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            if (Build.VERSION.SDK_INT >= 33) activity.setRecentsScreenshotEnabled(false)
+        }
         onDispose {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            if (Build.VERSION.SDK_INT >= 33) activity.setRecentsScreenshotEnabled(true)
+            if (!secret) return@onDispose
+            secureHolds = (secureHolds - 1).coerceAtLeast(0)
+            if (secureHolds == 0) {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                if (Build.VERSION.SDK_INT >= 33) activity.setRecentsScreenshotEnabled(true)
+            }
         }
     }
 }
 
 @Composable
-private fun LockPanel(onUnlocked: () -> Unit, title: String = "航道已锁定", onDuress: (String) -> Boolean = { false }) {
+private fun LockPanel(onUnlocked: () -> Unit, title: String = "", onDuress: (String) -> Boolean = { false }) {
+    val shownTitle = title.ifBlank { phrase("航道已锁定") }
     val activity = LocalContext.current as FragmentActivity
     Column(
         modifier = Modifier.fillMaxSize().padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(title, style = MaterialTheme.typography.headlineSmall)
-        SupportText("使用生物识别或设备密码。不接受较弱的指纹等级。")
-        PrimaryButton("解锁") { promptUnlock(activity, onUnlocked) }
+        Text(shownTitle, style = MaterialTheme.typography.headlineSmall)
+        SupportText(phrase("使用生物识别或设备密码。不接受较弱的指纹等级。"))
+        PrimaryButton(phrase("解锁")) { promptUnlock(activity, onUnlocked) }
         var duress by rememberSaveable { mutableStateOf(false) }
         var pin by rememberSaveable { mutableStateOf("") }
         if (duress) {
             InputField(
                 pin,
                 { pin = it.filter(Char::isDigit).take(12) },
-                label = "胁迫密码",
+                label = phrase("胁迫密码"),
                 singleLine = true,
                 visualTransformation = PasswordVisualTransformation(),
             )
-            PrimaryButton("确认") { if (!onDuress(pin)) pin = "" }
+            PrimaryButton(phrase("确认")) { if (!onDuress(pin)) pin = "" }
         } else {
-            TextButton(onClick = { duress = true }) { Text("胁迫密码") }
+            TextButton(onClick = { duress = true }) { Text(phrase("胁迫密码")) }
         }
     }
     LaunchedEffect(Unit) {
@@ -119,8 +130,8 @@ internal fun promptUnlock(activity: FragmentActivity, onUnlocked: () -> Unit) {
     )
     // DEVICE_CREDENTIAL 不能再设取消按钮，系统会自己给一个。
     val info = BiometricPrompt.PromptInfo.Builder()
-        .setTitle("航道")
-        .setSubtitle("确认是你本人")
+        .setTitle(UiText.display(resolveLang(tileLanguage(activity)), "航道"))
+        .setSubtitle(UiText.display(resolveLang(tileLanguage(activity)), "确认是你本人"))
         .setAllowedAuthenticators(AUTHENTICATORS)
         .build()
     prompt.authenticate(info)

@@ -29,6 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -39,6 +40,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.thethreedays.singboxclient.core.EngineStatus
 import io.github.thethreedays.singboxclient.session.AUTO_NODE_ID
@@ -50,11 +52,16 @@ fun HomeScreen(
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
     onSelect: (String) -> Unit = {},
+    onGlobalMode: (Boolean) -> Unit = {},
+    onTunEnabled: (Boolean) -> Unit = {},
+    onShare: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val connected = state.status == EngineStatus.Started || state.status == EngineStatus.Starting
     val selected = state.nodes.firstOrNull { it.selected }
+    val activeGroup = state.groups.firstOrNull { it.id == state.activeGroupId }
     val current = when {
+        activeGroup != null -> activeGroup.name
         state.autoSelect -> tx("自动选择", "Auto") + (state.recommendedName?.let { " · $it" } ?: "")
         else -> selected?.name ?: tx("未选择节点", "No node")
     }
@@ -62,6 +69,8 @@ fun HomeScreen(
         state.autoSelect -> state.nodes.firstOrNull { it.name == state.recommendedName }?.region
         else -> selected?.region
     }.orEmpty()
+    val share = HomeShare.target(state)
+    val context = LocalContext.current
     val action = if (connected) tx("断开", "Disconnect") else tx("连接", "Connect")
     val caption = state.statusDetail ?: if (connected) {
         current
@@ -79,7 +88,7 @@ fun HomeScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("航道", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
+                Text(phrase("航道"), style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
                 StatusPill(statusLabel(state), connected)
             }
             Spacer(Modifier.height(18.dp))
@@ -96,6 +105,39 @@ fun HomeScreen(
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(22.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ModeChip(tx("规则模式", "Rule"), !state.globalMode, Modifier.weight(1f)) { onGlobalMode(false) }
+                ModeChip(tx("全局模式", "Global"), state.globalMode, Modifier.weight(1f)) { onGlobalMode(true) }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ModeChip(tx("TUN 全隧道", "TUN tunnel"), state.tunEnabled, Modifier.weight(1f)) { onTunEnabled(true) }
+                ModeChip(tx("本地代理", "Local proxy"), !state.tunEnabled, Modifier.weight(1f)) { onTunEnabled(false) }
+            }
+            if (connected && !state.tunEnabled) {
+                Spacer(Modifier.height(12.dp))
+                Notice(
+                    tx(
+                        "仅本地代理模式 · 部分应用和 DNS 不会自动走代理",
+                        "Local proxy only · some apps and DNS will not use the proxy automatically",
+                    ),
+                    quiet = true,
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        state.proxyEndpoint.ifBlank { "127.0.0.1:7890" },
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    TextButton(onClick = {
+                        val endpoint = state.proxyEndpoint.ifBlank { "127.0.0.1:7890" }
+                        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("proxy", endpoint))
+                    }) { Text(tx("复制", "Copy")) }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
             GroupCard {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
@@ -110,11 +152,18 @@ fun HomeScreen(
                         )
                         Text(current, style = MaterialTheme.typography.titleMedium)
                     }
-                    Icon(
-                        HangxianIcons.Chevron,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
+                    TextButton(
+                        onClick = { share.nodeId?.let(onShare) },
+                        enabled = share.nodeId != null,
+                    ) { Text(tx("分享", "Share")) }
+                }
+                val shareNote = share.blocked ?: share.caption
+                if (shareNote != null) {
+                    Text(
+                        phrase(shareNote),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -153,6 +202,24 @@ fun HomeScreen(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun ModeChip(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier,
+        shape = MaterialTheme.shapes.large,
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Text(
+            label,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            style = MaterialTheme.typography.titleSmall,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 
@@ -229,9 +296,10 @@ private fun StatusMark(connected: Boolean, action: String, onClick: () -> Unit) 
     }
 }
 
+@Composable
 private fun statusLabel(state: SessionUiState): String = when (state.status) {
-    EngineStatus.Stopped -> "未连接"
-    EngineStatus.Starting -> "正在连接"
-    EngineStatus.Started -> "已连接"
-    EngineStatus.Stopping -> "正在断开"
+    EngineStatus.Stopped -> phrase("未连接")
+    EngineStatus.Starting -> phrase("正在连接")
+    EngineStatus.Started -> phrase("已连接")
+    EngineStatus.Stopping -> phrase("正在断开")
 }

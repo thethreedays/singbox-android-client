@@ -34,5 +34,22 @@ object RuleSetPresets {
             outbound = "block",
             tag = "geosite-ads",
         ),
+        Suggestion(
+            title = "恶意软件域名拦截",
+            // SagerNet/sing-geosite 的 rule-set 分支在 2026-12-22 的完整目录里没有 malware/phishing 文件。
+            // 这两份来自公开的 Chocolate4U/Iran-sing-box-rules，文件头是 SRS，下载后按现有流程记录 SHA-256，不把会变的上游哈希写死。
+            httpsUrl = "https://raw.githubusercontent.com/Chocolate4U/Iran-sing-box-rules/rule-set/geosite-malware.srs",
+            outbound = "block",
+            tag = "geosite-malware",
+        ),
+        Suggestion(
+            title = "钓鱼域名拦截",
+            httpsUrl = "https://raw.githubusercontent.com/Chocolate4U/Iran-sing-box-rules/rule-set/geosite-phishing.srs",
+            outbound = "block",
+            tag = "geosite-phishing",
+        ),
     )
+
+    /** 一键 Web 内容拦截托管的规则集。广告用官方 sing-geosite，恶意软件和钓鱼用上面已核对的公开 .srs。 */
+    val webBlock: List<Suggestion> = all.filter { it.tag == "geosite-ads" || it.tag == "geosite-malware" || it.tag == "geosite-phishing" }
 }

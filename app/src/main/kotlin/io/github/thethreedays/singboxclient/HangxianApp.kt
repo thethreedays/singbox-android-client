@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.app.Application
 import android.content.pm.ApplicationInfo
 import android.os.Build
+import androidx.work.Configuration
 import io.github.thethreedays.singboxclient.core.CoreLimits
 import io.github.thethreedays.singboxclient.core.EngineStatus
 import io.github.thethreedays.singboxclient.engine.EngineModule
@@ -23,7 +24,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
-class HangxianApp : Application() {
+open class HangxianApp : Application(), Configuration.Provider {
+    // 会话加载完就会调用 WorkManager.getInstance。默认初始化器没跑到时，
+    // 这里让它按需初始化，避免主线程协程抛 IllegalStateException 把进程打死。
+    override val workManagerConfiguration: Configuration
+        get() = Configuration.Builder().build()
+
     lateinit var session: SessionController
         private set
 

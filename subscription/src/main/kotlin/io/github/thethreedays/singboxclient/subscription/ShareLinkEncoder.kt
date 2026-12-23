@@ -1,5 +1,7 @@
 package io.github.thethreedays.singboxclient.subscription
 
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.net.URLEncoder
 import java.util.Base64
 
@@ -8,21 +10,25 @@ import java.util.Base64
  * 不写日志。WireGuard 在 1.14 是 endpoint，没有通用分享链接，这里不编。
  */
 object ShareLinkEncoder {
-    fun encode(node: ProxyNode): String? {
-        val name = URLEncoder.encode(node.name, Charsets.UTF_8)
+    const val HIDDEN_NAME = "Hangxian"
+
+    fun blockedReason(node: ProxyNode): String? = when (node.protocol) {
+        Protocols.WIREGUARD -> "WireGuard 含私钥，不能生成二维码"
+        Protocols.VLESS, Protocols.VMESS, Protocols.TROJAN, Protocols.SHADOWSOCKS, Protocols.HYSTERIA2, Protocols.TUIC -> null
+        else -> "这个协议没有分享链接"
+    }
+
+    fun encode(node: ProxyNode, hideName: Boolean = false): String? {
+        if (blockedReason(node) != null) return null
+        val label = if (hideName) HIDDEN_NAME else node.name
+        val name = URLEncoder.encode(label, Charsets.UTF_8)
         return when (node.protocol) {
             Protocols.VLESS -> standard("vless", node, name, uuid = true)
             Protocols.TROJAN -> standard("trojan", node, name, uuid = false)
             Protocols.HYSTERIA2 -> standard("hysteria2", node, name, uuid = false)
-            Protocols.TUIC -> {
-                val user = URLEncoder.encode(node.secret, Charsets.UTF_8)
-                "tuic://$user@${host(node)}:${node.port}?${query(node)}#$name"
-            }
-            Protocols.SHADOWSOCKS -> {
-                val user = Base64.getEncoder().encodeToString("${node.method ?: "aes-256-gcm"}:${node.secret}".toByteArray())
-                "ss://$user@${host(node)}:${node.port}#$name"
-            }
-            Protocols.VMESS -> null
+            Protocols.TUIC -> tuic(node, name)
+            Protocols.SHADOWSOCKS -> shadowsocks(node, name)
+            Protocols.VMESS -> vmess(node, label)
             else -> null
         }
     }
@@ -30,6 +36,40 @@ object ShareLinkEncoder {
     private fun standard(scheme: String, node: ProxyNode, name: String, uuid: Boolean): String {
         val user = URLEncoder.encode(node.secret, Charsets.UTF_8)
         return "$scheme://$user@${host(node)}:${node.port}?${query(node, uuid)}#$name"
+    }
+
+    private fun tuic(node: ProxyNode, name: String): String {
+        // 解析器要求 uuid:password。冒号留在中间，密码里的特殊字符单独编码。
+        val uuid = URLEncoder.encode(node.secret.substringBefore(':'), Charsets.UTF_8)
+        val password = URLEncoder.encode(node.secret.substringAfter(':', ""), Charsets.UTF_8)
+        return "tuic://$uuid:$password@${host(node)}:${node.port}?${query(node)}#$name"
+    }
+
+    private fun shadowsocks(node: ProxyNode, name: String): String {
+        // SIP002 用 URL 安全 Base64，并且去掉填充，旧客户端才认。
+        val user = Base64.getUrlEncoder().withoutPadding()
+            .encodeToString("${node.method ?: "aes-256-gcm"}:${node.secret}".toByteArray())
+        return "ss://$user@${host(node)}:${node.port}#$name"
+    }
+
+    private fun vmess(node: ProxyNode, label: String): String {
+        val json = buildJsonObject {
+            put("v", "2")
+            put("ps", label)
+            put("add", node.server)
+            put("port", node.port.toString())
+            put("id", node.secret)
+            put("aid", node.alterId.toString())
+            put("scy", node.method ?: "auto")
+            put("net", node.network ?: "tcp")
+            put("type", "none")
+            node.host?.let { put("host", it) }
+            node.path?.let { put("path", it) }
+            if (node.tls) put("tls", "tls")
+            node.sni?.let { put("sni", it) }
+        }.toString()
+        val payload = Base64.getEncoder().encodeToString(json.toByteArray(Charsets.UTF_8))
+        return "vmess://$payload"
     }
 
     private fun host(node: ProxyNode): String {
@@ -42,7 +82,7 @@ object ShareLinkEncoder {
             parts["security"] = "reality"
             parts["pbk"] = node.realityPublicKey
             node.realityShortId?.let { parts["sid"] = it }
-        } else if (node.tls || node.protocol == Protocols.TROJAN || node.protocol == Protocols.HYSTERIA2) {
+        } else if (node.tls || node.protocol == Protocols.TROJAN || node.protocol == Protocols.HYSTERIA2 || node.protocol == Protocols.TUIC) {
             parts["security"] = "tls"
         }
         node.sni?.let { parts["sni"] = it }
@@ -53,6 +93,11 @@ object ShareLinkEncoder {
         node.alpn?.let { parts["alpn"] = it }
         node.clientFingerprint?.let { parts["fp"] = it }
         node.congestion?.let { parts["congestion_control"] = it }
+        node.hopPorts?.let { parts["mport"] = it }
+        node.obfs?.let { parts["obfs"] = it }
+        node.obfsPassword?.let { parts["obfs-password"] = it }
+        // 只有节点自己要求跳过校验时才写回去。默认不把 insecure 编进分享链接。
+        if (node.insecureRequested) parts["insecure"] = "1"
         if (!vless && parts.isEmpty()) return ""
         return parts.entries.joinToString("&") { (key, value) ->
             "$key=${URLEncoder.encode(value, Charsets.UTF_8)}"

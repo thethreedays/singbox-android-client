@@ -13,10 +13,11 @@ class HangxianTile : TileService() {
     override fun onStartListening() {
         val tile = qsTile ?: return
         val connected = TunnelSignals.read(this)
-        tile.label = "航道"
+        val lang = resolveLang(tileLanguage(this))
+        tile.label = UiText.display(lang, "航道")
         tile.state = if (connected) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         if (Build.VERSION.SDK_INT >= 29) {
-            tile.subtitle = if (connected) "保护中" else "未连接"
+            tile.subtitle = UiText.display(lang, if (connected) "保护中" else "未连接")
         }
         tile.updateTile()
     }

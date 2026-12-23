@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -17,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -28,6 +30,7 @@ import io.github.thethreedays.singboxclient.session.SubscriptionRow
 fun SubscriptionScreen(
     state: SessionUiState,
     session: SessionController,
+    onAdd: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var url by rememberSaveable { mutableStateOf("") }
@@ -43,11 +46,13 @@ fun SubscriptionScreen(
             val clipboard = context.getSystemService(ClipboardManager::class.java)
             val text = clipboard.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
             if (text.isBlank()) return@SubscriptionPage
-            session.importText(text)
+            session.importClipboard(text)
             ClipboardHygiene.clear(clipboard)
         },
         onRefresh = session::refresh,
         onDelete = session::delete,
+        onFetchMode = session::setSubscriptionFetchMode,
+        onAdd = onAdd,
         modifier = modifier,
     )
 }
@@ -63,9 +68,14 @@ internal fun SubscriptionPage(
     onRefresh: (String) -> Unit,
     onDelete: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onFetchMode: (String, String) -> Unit = { _, _ -> },
+    onAdd: () -> Unit = {},
 ) {
     Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(tx("订阅", "Subscriptions"), style = MaterialTheme.typography.headlineSmall)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(tx("订阅", "Subscriptions"), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+            TextButton(onClick = onAdd) { Text("+") }
+        }
         InputField(
             value = url,
             onValueChange = onUrlChange,
@@ -103,7 +113,40 @@ internal fun SubscriptionPage(
                     GroupCard {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(item.name, style = MaterialTheme.typography.titleMedium)
-                            Text(item.detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(phrase(item.detail), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (item.totalBytes > 0) {
+                                val progress = (item.usedBytes.toFloat() / item.totalBytes.toFloat()).coerceIn(0f, 1f)
+                                androidx.compose.material3.LinearProgressIndicator(
+                                    progress = { progress },
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                Text(
+                                    tx("已用 ${formatBytes(item.usedBytes)} / ${formatBytes(item.totalBytes)}", "Used ${formatBytes(item.usedBytes)} / ${formatBytes(item.totalBytes)}"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            item.expireEpochSec?.let { expire ->
+                                val days = io.github.thethreedays.singboxclient.subscription.SubscriptionUserinfo.remainingDays(expire, System.currentTimeMillis() / 1000)
+                                val date = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(expire * 1000))
+                                Text(
+                                    tx("到期 $date · 剩余 ${days ?: 0} 天", "Expires $date · ${days ?: 0} days left"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (item.remote) {
+                                ChoiceFlow(
+                                    options = listOf(
+                                        "" to phrase("跟随默认"),
+                                        "auto" to phrase("自动（直连失败改走代理）"),
+                                        "direct" to phrase("仅直连"),
+                                        "proxy" to phrase("仅走代理"),
+                                    ),
+                                    selected = item.fetchMode,
+                                    onSelect = { onFetchMode(item.id, it) },
+                                )
+                            }
                             Row {
                                 if (item.remote) {
                                     TextButton(onClick = { onRefresh(item.id) }) { Text(tx("刷新", "Refresh")) }

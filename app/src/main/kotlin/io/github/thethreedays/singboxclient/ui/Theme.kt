@@ -11,7 +11,6 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -151,10 +150,8 @@ fun HangxianTheme(theme: String = "system", content: @Composable () -> Unit) {
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
-            // 系统栏跟着纸白或深海灰，避免顶上留一条对不上的边。
+            // API 35 起系统栏颜色由内容自己铺，这里只改图标深浅，避免再调用已废弃的 setter。
             val window = (view.context as? Activity)?.window ?: return@SideEffect
-            window.statusBarColor = scheme.background.toArgb()
-            window.navigationBarColor = scheme.surfaceContainerLow.toArgb()
             if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
             WindowCompat.getInsetsController(window, view).apply {
                 isAppearanceLightStatusBars = !dark

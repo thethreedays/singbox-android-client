@@ -48,11 +48,7 @@ object ExpiryReminder {
  * WebDAV 上传前先用备份密码加密。密码只参与加密，不放进 URL，也不当登录口令发出去。
  */
 object WebDavPayload {
-    fun urlAllowed(url: String): Boolean {
-        if (!url.startsWith("https://")) return false
-        if (url.contains('@') || url.contains("localhost") || url.contains("127.0.0.1")) return false
-        return url.length <= 200
-    }
+    fun urlAllowed(url: String): Boolean = SpeedMath.urlAllowed(url)
 
     fun ciphertext(password: CharArray, plaintext: ByteArray): ByteArray {
         return BackupCrypto.encrypt(password.copyOf(), plaintext)

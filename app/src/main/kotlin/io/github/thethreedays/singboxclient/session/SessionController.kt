@@ -3,7 +3,6 @@ package io.github.thethreedays.singboxclient.session
 import android.content.Context
 import android.content.Intent
 import android.net.VpnService
-import androidx.core.content.ContextCompat
 import io.github.thethreedays.singboxclient.core.BoxEngine
 import io.github.thethreedays.singboxclient.core.CoreLimits
 import io.github.thethreedays.singboxclient.core.EngineStatus
@@ -23,7 +22,13 @@ import io.github.thethreedays.singboxclient.storage.SecureBlobStore
 import io.github.thethreedays.singboxclient.subscription.BinaryRuleSet
 import io.github.thethreedays.singboxclient.subscription.ConfigCache
 import io.github.thethreedays.singboxclient.subscription.ConfigGenerator
+import io.github.thethreedays.singboxclient.subscription.ConnectionMatch
+import io.github.thethreedays.singboxclient.subscription.DnsUpstream
+import io.github.thethreedays.singboxclient.subscription.FetchPolicy
+import io.github.thethreedays.singboxclient.subscription.LatencyEndpoint
 import io.github.thethreedays.singboxclient.subscription.ManualNode
+import io.github.thethreedays.singboxclient.subscription.NodeDedup
+import io.github.thethreedays.singboxclient.subscription.StrategyTemplates
 import io.github.thethreedays.singboxclient.subscription.NodeDraft
 import io.github.thethreedays.singboxclient.subscription.PolicyGroup
 import io.github.thethreedays.singboxclient.subscription.ProfileBook
@@ -34,16 +39,19 @@ import io.github.thethreedays.singboxclient.subscription.StoredProfile
 import io.github.thethreedays.singboxclient.subscription.ProxyNode
 import io.github.thethreedays.singboxclient.subscription.RefreshPolicy
 import io.github.thethreedays.singboxclient.subscription.RuleSetPresets
+import io.github.thethreedays.singboxclient.subscription.WebContentBlocking
 import io.github.thethreedays.singboxclient.subscription.StoredRuleSet
 import io.github.thethreedays.singboxclient.subscription.StoredSubscription
 import io.github.thethreedays.singboxclient.subscription.SubscriptionParseException
 import io.github.thethreedays.singboxclient.subscription.SubscriptionTextParser
 import io.github.thethreedays.singboxclient.subscription.SubscriptionTooLargeException
 import io.github.thethreedays.singboxclient.subscription.SubscriptionUrl
+import io.github.thethreedays.singboxclient.subscription.UserSettings
 import io.github.thethreedays.singboxclient.tunnel.TunnelRuntime
-import io.github.thethreedays.singboxclient.tunnel.TunnelVpnService
+import io.github.thethreedays.singboxclient.tunnel.TunnelCapture
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -60,6 +68,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import java.io.IOException
 import java.net.UnknownHostException
@@ -77,7 +86,13 @@ class SessionController(
     private val panelRepository: PanelRepository,
     private val panelHttp: PanelHttp,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    // 界面点出来的协程如果漏了异常，不能把进程打死。取消仍按原样结束。
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, error ->
+            if (error is CancellationException) return@CoroutineExceptionHandler
+            message(GuardedCall.warning("后台操作", error))
+        },
+    )
     private val configCache = ConfigCache()
     private var book = ProfileBook()
     private val snapshot: ProfileSnapshot get() = book.active
@@ -86,11 +101,16 @@ class SessionController(
     private var testJob: Job? = null
     private var panel: StoredPanel? = null
     private var panelSubscribeUrl: String? = null
+    // publish() 会在构造期间被 Main.immediate 立刻跑到。这三项必须先初始化，
+    // 否则 panelNotices 还是 null，SessionUiState 的非空检查会把进程打死。
+    private var panelUsage: String? = null
+    private var panelPlanName: String? = null
+    private var panelNotices: List<String> = emptyList()
     private val ready = CompletableDeferred<Unit>()
     private var watchedEngine: BoxEngine? = null
     private var engineJob: Job? = null
 
-    private val states = MutableStateFlow(SessionUiState(busy = true))
+    private val states = MutableStateFlow(SessionUiState(busy = true, loaded = false))
     val state: StateFlow<SessionUiState> = states
 
     private val trafficState = MutableStateFlow(TrafficSample())
@@ -100,6 +120,8 @@ class SessionController(
 
     private val vpnRequests = MutableSharedFlow<Intent>(extraBufferCapacity = 1)
     val vpnPermission: SharedFlow<Intent> = vpnRequests.asSharedFlow()
+    private val notificationRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val notificationPermission: SharedFlow<Unit> = notificationRequests.asSharedFlow()
 
     val logHub: LogHub get() = logs
     val trafficDays get() = trafficHistory.recent
@@ -113,25 +135,37 @@ class SessionController(
 
     init {
         scope.launch {
-            book = withContext(Dispatchers.IO) { repository.load() }
-            panel = withContext(Dispatchers.IO) { panelRepository.load() }
-            rememberSecrets()
-            states.update { it.copy(busy = false) }
-            publish()
-            syncSchedule()
-            if (!ready.isCompleted) ready.complete(Unit)
-            launch { trafficHistory.warm() }
-            watchNetwork()
-            panel?.let { stored ->
-                launch {
-                    try {
-                        refreshPanelAccount(stored, announce = false)
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        logs.post(LogLevel.WARN, "面板", "暂时无法刷新")
+            try {
+                book = withContext(Dispatchers.IO) { repository.load() }
+                panel = withContext(Dispatchers.IO) { panelRepository.load() }
+                rememberSecrets()
+                if (repository.unreadable) {
+                    // 解密失败不能当成新安装。先提示，并且后面的写入会被仓库拒绝。
+                    message("本地配置无法解密，已保留原文件。")
+                }
+                states.update { it.copy(busy = false, loaded = true) }
+                publish()
+                syncSchedule()
+                launch { trafficHistory.warm() }
+                watchNetwork()
+                panel?.let { stored ->
+                    launch {
+                        try {
+                            refreshPanelAccount(stored, announce = false)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            logs.post(LogLevel.WARN, "面板", "暂时无法刷新")
+                        }
                     }
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                states.update { it.copy(busy = false, loaded = true) }
+                message("本地配置读取失败")
+            } finally {
+                if (!ready.isCompleted) ready.complete(Unit)
             }
         }
         scope.launch {
@@ -152,18 +186,19 @@ class SessionController(
                 val existing = snapshot.subscriptions.firstOrNull { it.id == id }
                 when (
                     val result = withContext(Dispatchers.IO) {
-                        http.fetch(trimmed, existing?.etag, existing?.lastModified)
+                        fetchSubscription(trimmed, existing?.etag, existing?.lastModified, existing?.fetchMode)
                     }
                 ) {
                     FetchResult.NotModified -> message("订阅没有变化")
                     is FetchResult.Updated -> applyBody(
                         subscription = StoredSubscription(
                             id = id,
-                            name = SubscriptionUrl.displayHost(trimmed) ?: "订阅",
+                            name = existing?.name ?: SubscriptionUrl.displayHost(trimmed) ?: "订阅",
                             url = trimmed,
                             etag = result.etag,
                             lastModified = result.lastModified,
-                        ),
+                            fetchMode = existing?.fetchMode.orEmpty(),
+                        ).withUsage(result),
                         body = result.body,
                     )
                 }
@@ -175,6 +210,12 @@ class SessionController(
                 states.update { it.copy(busy = false) }
             }
         }
+    }
+
+    fun importClipboard(text: String) {
+        // 只处理用户刚贴进来的内容。单行 https 当订阅去拉，其余按分享链接解析。
+        val url = ClipboardImport.subscriptionUrl(text)
+        if (url != null) importUrl(url) else importText(text)
     }
 
     fun importText(text: String) {
@@ -214,6 +255,8 @@ class SessionController(
                     ewmaMs = current.ewmaMs.filterKeys { it in stillUsed },
                     selectedNodeId = current.selectedNodeId?.takeIf { it in stillUsed },
                     recommendedNodeId = current.recommendedNodeId?.takeIf { it in stillUsed },
+                    favoriteIds = current.favoriteIds.filter { it in stillUsed },
+                    pinnedNodeIds = current.pinnedNodeIds.filter { it in stillUsed },
                     chain = current.chain.filter { it in stillUsed },
                     groups = current.groups.map { group ->
                         group.copy(nodeIds = group.nodeIds.filter { it in stillUsed }, activeNodeId = group.activeNodeId?.takeIf { it in stillUsed })
@@ -226,9 +269,12 @@ class SessionController(
     fun select(id: String) {
         scope.launch {
             if (id == AUTO_NODE_ID) {
-                mutate { it.copy(autoSelect = true) }
+                mutate { it.copy(autoSelect = true, activeGroupId = null) }
             } else {
-                mutate { it.copy(autoSelect = false, selectedNodeId = id) }
+                mutate { it.copy(autoSelect = false, selectedNodeId = id, activeGroupId = null) }
+            }
+            if (TunnelRuntime.state.value.status == EngineStatus.Started) {
+                switchLiveOutbound()
             }
         }
     }
@@ -252,16 +298,43 @@ class SessionController(
             return
         }
         scope.launch {
-            val config = withContext(Dispatchers.Default) { buildConfig() }
-            // 配置含密钥，写进加密文件。不能放进启动服务的 Intent。
-            withContext(Dispatchers.IO) {
-                store.write(BlobNames.ACTIVE_CONFIG, config.toByteArray(Charsets.UTF_8))
-            }
-            val prepare = VpnService.prepare(appContext)
-            if (prepare != null) {
-                vpnRequests.emit(prepare)
-            } else {
-                startService()
+            try {
+                ready.await()
+                if (repository.unreadable) {
+                    message("本地配置无法解密，已保留原文件。")
+                    return@launch
+                }
+                val config = withContext(Dispatchers.Default) { buildConfig() }
+                // 配置含密钥，写进加密文件。不能放进启动服务的 Intent。
+                withContext(Dispatchers.IO) {
+                    store.write(BlobNames.ACTIVE_CONFIG, config.toByteArray(Charsets.UTF_8))
+                }
+                if (!snapshot.settings.tunEnabled) {
+                    // 仅本地代理不申请 VPN，也不打开 TUN。
+                    if (snapshot.useRawConfig) {
+                        message("原始自定义 JSON 需要 TUN 全隧道模式")
+                        return@launch
+                    }
+                    startService()
+                    return@launch
+                }
+                val prepare = try {
+                    VpnService.prepare(appContext)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Throwable) {
+                    message(GuardedCall.warning("VPN 授权", error))
+                    return@launch
+                }
+                if (prepare != null) {
+                    vpnRequests.emit(prepare)
+                } else {
+                    startService()
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                message(connectFailure(error))
             }
         }
     }
@@ -273,9 +346,7 @@ class SessionController(
     }
 
     fun disconnect() {
-        appContext.startService(
-            Intent(appContext, TunnelVpnService::class.java).setAction(TunnelVpnService.ACTION_STOP),
-        )
+        TunnelCapture.stop(appContext)
     }
 
     fun consumeMessage() {
@@ -298,6 +369,7 @@ class SessionController(
                 probe.probe(nodes) { node ->
                     if (core != null) {
                         try {
+                            // 连接后核心 URLTest 用的就是配置里的探测地址。
                             coreUrlTest(core, node)
                         } catch (cancelled: CancellationException) {
                             throw cancelled
@@ -306,6 +378,7 @@ class SessionController(
                             tcpRttMillis(node.server, node.port)
                         }
                     } else {
+                        // 未连接时测不到节点上的 HTTPS 探测，只测端口。地址仍写进下次生成的 urltest。
                         tcpRttMillis(node.server, node.port)
                     }
                 }.collect { event ->
@@ -367,8 +440,138 @@ class SessionController(
     }
 
     fun setLanguage(mode: String) {
-        if (mode !in setOf("system", "zh", "en")) return
+        if (mode !in setOf("system", "zh", "zh-TW", "en", "ja")) return
         updateBook { it.copy(language = mode) }
+    }
+
+    fun setNotificationsEnabled(enabled: Boolean) {
+        updateBook { it.copy(notificationsEnabled = enabled) }
+        if (enabled) requestNotificationPermission()
+    }
+
+    fun requestNotificationPermission() {
+        notificationRequests.tryEmit(Unit)
+    }
+
+    fun setWebContentBlocking(enabled: Boolean) {
+        scope.launch {
+            states.update { it.copy(busy = true, message = null) }
+            try {
+                if (enabled) {
+                    // 只补托管标签。用户自己加的规则集留着。
+                    for (preset in WebContentBlocking.missing(snapshot.ruleSets)) {
+                        installRuleSet(
+                            id = ProfileEditor.subscriptionIdForUrl(preset.httpsUrl),
+                            url = preset.httpsUrl,
+                            outbound = preset.outbound,
+                            title = preset.title,
+                            tag = preset.tag,
+                            pin = null,
+                            intervalHours = 24,
+                        )
+                    }
+                } else {
+                    val managed = WebContentBlocking.managed(snapshot.ruleSets)
+                    managed.forEach { rules.delete(it.fileName) }
+                    val ids = managed.map { it.id }.toSet()
+                    mutate { current -> current.copy(ruleSets = current.ruleSets.filter { it.id !in ids }) }
+                    syncSchedule()
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                message(safeMessage(error))
+            } finally {
+                states.update { it.copy(busy = false) }
+            }
+        }
+    }
+
+    fun runDiagnostics() {
+        if (states.value.diagnosing) return
+        scope.launch {
+            states.update { it.copy(diagnosing = true) }
+            try {
+                diagnosticFaultForTest?.let { throw it }
+                refreshSecurity()
+                val node = diagnosticNode()
+                val resolved = ArrayList<String>()
+                var resolveError: String? = null
+                if (node != null) {
+                    try {
+                        val addresses = withContext(Dispatchers.IO) {
+                            java.net.InetAddress.getAllByName(node.server).mapNotNull { it.hostAddress }
+                        }
+                        resolved += addresses
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        resolveError = error.message ?: "域名无法解析"
+                    }
+                }
+                var latency: Long? = null
+                var latencyError: String? = null
+                if (node != null) {
+                    try {
+                        latency = tcpRttMillis(node.server, node.port)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        latencyError = error.message ?: "节点端口没有响应"
+                    }
+                }
+                var leak: LeakProbe.Report? = null
+                var leakError: String? = null
+                if (TunnelRuntime.state.value.status == EngineStatus.Started) {
+                    try {
+                        leak = LeakProbe(appContext).run(book.leakExitUrl, book.leakStunHost, book.leakStunPort)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        leakError = safeMessage(error)
+                    }
+                }
+                val steps = try {
+                    ConnectionDiagnostics.evaluate(
+                        DiagInput(
+                            vpnGranted = GuardedCall.orElse(false) { VpnService.prepare(appContext) == null },
+                            tunEnabled = snapshot.settings.tunEnabled,
+                            alwaysOn = lockdownState.alwaysOn,
+                            blockWithoutVpn = lockdownState.blockWithoutVpn,
+                            status = TunnelRuntime.state.value.status,
+                            libboxLinked = TunnelRuntime.host?.capabilities?.libboxLinked == true,
+                            nodeName = node?.name,
+                            nodeServer = node?.server,
+                            resolved = resolved,
+                            resolveError = resolveError,
+                            latencyMs = latency,
+                            latencyError = latencyError,
+                            leak = leak,
+                            leakError = leakError,
+                        ),
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Throwable) {
+                    listOf(DiagStep("guard", "连接诊断", DiagLevel.Warn, GuardedCall.warning("连接诊断", error)))
+                }
+                states.update { it.copy(diagnostics = steps) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                states.update {
+                    it.copy(diagnostics = listOf(DiagStep("guard", "连接诊断", DiagLevel.Warn, GuardedCall.warning("连接诊断", error))))
+                }
+                message(GuardedCall.warning("连接诊断", error))
+            } finally {
+                states.update { it.copy(diagnosing = false) }
+            }
+        }
+    }
+
+    private fun diagnosticNode(): ProxyNode? {
+        val id = if (snapshot.autoSelect) snapshot.recommendedNodeId else snapshot.selectedNodeId
+        return snapshot.nodes.firstOrNull { it.id == id } ?: snapshot.nodes.firstOrNull()
     }
 
     fun setPowerSaver(enabled: Boolean) = updateBook { it.copy(powerSaver = enabled) }
@@ -439,21 +642,43 @@ class SessionController(
         }
     }
 
+    @Volatile
+    internal var securityFaultForTest: Throwable? = null
+
+    @Volatile
+    internal var diagnosticFaultForTest: Throwable? = null
+
     fun refreshSecurity() {
-        val resolver = appContext.contentResolver
-        val alwaysOn = android.provider.Settings.Secure.getString(resolver, "always_on_vpn_app")
-        val lockdown = android.provider.Settings.Secure.getString(resolver, "always_on_vpn_lockdown")
-        lockdownState = io.github.thethreedays.singboxclient.core.VpnLockdown.assess(alwaysOn, lockdown, appContext.packageName)
-        captivePortal = portalPresent()
-        integrityWarnings = io.github.thethreedays.singboxclient.core.Integrity.warnings(collectIntegrity()).map { it.detail }
-        publish()
+        try {
+            securityFaultForTest?.let { throw it }
+            val resolver = appContext.contentResolver
+            // Android 16 上读 always-on 设置可能抛 SecurityException。读不到就当没打开，页面仍能进来。
+            val alwaysOn = GuardedCall.orElse(null) {
+                android.provider.Settings.Secure.getString(resolver, "always_on_vpn_app")
+            }
+            val lockdown = GuardedCall.orElse(null) {
+                android.provider.Settings.Secure.getString(resolver, "always_on_vpn_lockdown")
+            }
+            lockdownState = io.github.thethreedays.singboxclient.core.VpnLockdown.assess(alwaysOn, lockdown, appContext.packageName)
+            captivePortal = portalPresent()
+            integrityWarnings = io.github.thethreedays.singboxclient.core.Integrity.warnings(collectIntegrity()).map { it.detail }
+            publish()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            integrityWarnings = listOf(GuardedCall.warning("安全检查", error))
+            publish()
+            message(GuardedCall.warning("安全检查", error))
+        }
     }
 
     fun openPortal() {
         val manager = appContext.getSystemService(android.net.ConnectivityManager::class.java) ?: return
-        val network = manager.allNetworks.firstOrNull { candidate ->
-            val caps = manager.getNetworkCapabilities(candidate) ?: return@firstOrNull false
-            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
+        val network = GuardedCall.orElse(null) {
+            manager.allNetworks.firstOrNull { candidate ->
+                val caps = manager.getNetworkCapabilities(candidate) ?: return@firstOrNull false
+                caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
+            }
         }
         if (network == null) {
             message("没有发现需要登录的网络")
@@ -525,10 +750,7 @@ class SessionController(
                 if (!io.github.thethreedays.singboxclient.core.NetworkRecovery.switched(previous, kind)) return
                 if (TunnelRuntime.state.value.status != EngineStatus.Started) return
                 runCatching {
-                    ContextCompat.startForegroundService(
-                        appContext,
-                        Intent(appContext, TunnelVpnService::class.java).setAction(TunnelVpnService.ACTION_RECOVER),
-                    )
+                    TunnelCapture.recover(appContext, snapshot.settings.tunEnabled)
                 }
                 logs.post(io.github.thethreedays.singboxclient.core.LogLevel.INFO, "网络", "网络切换，正在重连")
             }
@@ -646,7 +868,19 @@ class SessionController(
         )
     }
 
-    fun shareLink(id: String): String? = snapshot.nodes.firstOrNull { it.id == id }?.let(ShareLinkEncoder::encode)
+    fun shareLink(id: String, hideName: Boolean = false): String? {
+        if (snapshot.useRawConfig) return null
+        if (snapshot.chain.isNotEmpty()) return null
+        val node = snapshot.nodes.firstOrNull { it.id == id } ?: return null
+        return ShareLinkEncoder.encode(node, hideName)
+    }
+
+    fun shareBlockReason(id: String): String? {
+        if (snapshot.useRawConfig) return "原始自定义 JSON 不能生成二维码"
+        if (snapshot.chain.isNotEmpty()) return "代理链不能生成单个节点的二维码"
+        val node = snapshot.nodes.firstOrNull { it.id == id } ?: return "找不到这个节点"
+        return ShareLinkEncoder.blockedReason(node)
+    }
 
     fun exportBackup(password: CharArray): ByteArray {
         val plain = io.github.thethreedays.singboxclient.subscription.ProfileCodec.encode(book).toByteArray()
@@ -841,11 +1075,112 @@ class SessionController(
 
     fun shouldConnectOnBoot(): Boolean = book.autoConnectBoot
 
+    fun connectOnBoot(onDone: () -> Unit) {
+        scope.launch {
+            try {
+                ready.await()
+                if (book.autoConnectBoot) connect()
+            } finally {
+                onDone()
+            }
+        }
+    }
+
+    fun noteNotificationsDenied() {
+        message("通知权限未授予，到期提醒会显示在应用内")
+    }
+
     fun toggleFavorite(id: String) {
         scope.launch {
             mutate { current ->
                 val next = if (id in current.favoriteIds) current.favoriteIds - id else current.favoriteIds + id
                 current.copy(favoriteIds = next)
+            }
+        }
+    }
+
+    fun togglePin(id: String) {
+        scope.launch {
+            mutate { current ->
+                val next = if (id in current.pinnedNodeIds) current.pinnedNodeIds - id else current.pinnedNodeIds + id
+                current.copy(pinnedNodeIds = next)
+            }
+        }
+    }
+
+    fun dedupeNodes() {
+        scope.launch {
+            var removed = 0
+            mutate { current ->
+                val (next, count) = NodeDedup.apply(current)
+                removed = count
+                next
+            }
+            message(if (removed == 0) "没有重复节点" else "已去掉 $removed 个重复节点")
+        }
+    }
+
+    fun setGlobalMode(enabled: Boolean) {
+        scope.launch {
+            mutate { it.copy(settings = it.settings.copy(globalMode = enabled)) }
+            applyConfigIfConnected()
+        }
+    }
+
+    fun setShareLan(enabled: Boolean) {
+        scope.launch {
+            mutate { it.copy(settings = it.settings.copy(shareLan = enabled)) }
+            applyConfigIfConnected()
+        }
+    }
+
+    fun setTunEnabled(enabled: Boolean) {
+        scope.launch {
+            val wasConnected = TunnelRuntime.state.value.status == EngineStatus.Started ||
+                TunnelRuntime.state.value.status == EngineStatus.Starting
+            mutate { it.copy(settings = it.settings.copy(tunEnabled = enabled)) }
+            TunnelSignals.publishMode(appContext, enabled)
+            if (wasConnected) restartCapture()
+        }
+    }
+
+    fun activateStrategy(kind: String) {
+        val ids = snapshot.nodes.map { it.id }
+        if (ids.isEmpty()) {
+            message("还没有节点")
+            return
+        }
+        val group = if (kind == PolicyGroup.FALLBACK) StrategyTemplates.fallback(ids) else StrategyTemplates.urltest(ids)
+        scope.launch {
+            mutate { current ->
+                current.copy(
+                    groups = current.groups.filter { it.id != group.id } + group,
+                    autoSelect = false,
+                    activeGroupId = group.id,
+                )
+            }
+            if (TunnelRuntime.state.value.status == EngineStatus.Started) switchLiveOutbound()
+        }
+    }
+
+    fun lookupExit() {
+        // 按钮才会走到这里。未连接时直接拒绝，避免把本机地址发出去。
+        if (!ExitLookup.allowed(TunnelRuntime.state.value.status)) {
+            message("连接后才能查询出口")
+            return
+        }
+        if (states.value.exitLooking) return
+        scope.launch {
+            states.update { it.copy(exitLooking = true, exitLookup = null) }
+            try {
+                val text = withContext(Dispatchers.IO) { ExitLookup.fetch(book.leakExitUrl) }
+                states.update { it.copy(exitLookup = text ?: "没有读到") }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                states.update { it.copy(exitLookup = "没有读到") }
+            } finally {
+                states.update { it.copy(exitLooking = false) }
             }
         }
     }
@@ -857,6 +1192,81 @@ class SessionController(
             return
         }
         scope.launch { mutate { it.copy(customRules = it.customRules + rule) } }
+    }
+
+    fun addConnectionRule(destination: String, outbound: String) {
+        val host = ConnectionMatch.hostOf(destination)
+        if (host == null) {
+            message("这条连接没有可添加的域名或 IP")
+            return
+        }
+        val rule = io.github.thethreedays.singboxclient.subscription.CustomRule(host, outbound)
+        if (!io.github.thethreedays.singboxclient.subscription.CustomRoutes.ruleOk(rule)) {
+            message("规则只接受域名或 IP，出站只能是代理、直连或拦截")
+            return
+        }
+        if (snapshot.customRules.any { it.match == rule.match && it.outbound == rule.outbound }) {
+            message("这条规则已经在了")
+            return
+        }
+        scope.launch {
+            mutate { it.copy(customRules = it.customRules + rule) }
+            applyConfigIfConnected()
+            message(
+                when (outbound) {
+                    "direct" -> "已加入直连规则"
+                    "block" -> "已加入拦截规则"
+                    else -> "已加入代理规则"
+                },
+            )
+        }
+    }
+
+    fun setSubscriptionFetchMode(mode: String) {
+        val next = FetchPolicy.normalize(mode)
+        scope.launch {
+            mutate { it.copy(settings = it.settings.copy(subscriptionFetchMode = next)) }
+            applyConfigIfConnected()
+        }
+    }
+
+    fun setSubscriptionFetchMode(id: String, mode: String) {
+        val next = if (mode.isBlank()) "" else FetchPolicy.normalize(mode)
+        scope.launch {
+            mutate { current ->
+                current.copy(subscriptions = current.subscriptions.map { item ->
+                    if (item.id == id) item.copy(fetchMode = next) else item
+                })
+            }
+            applyConfigIfConnected()
+        }
+    }
+
+    fun setSubscriptionUserAgent(choice: String) {
+        val next = FetchPolicy.normalizeUserAgent(choice)
+        scope.launch { mutate { it.copy(settings = it.settings.copy(subscriptionUserAgent = next)) } }
+    }
+
+    fun setUrlTestUrl(url: String) {
+        if (!LatencyEndpoint.allowed(url)) {
+            message("延迟探测只接受 HTTPS 地址")
+            return
+        }
+        scope.launch {
+            mutate { it.copy(settings = it.settings.copy(urlTestUrl = url.trim())) }
+            applyConfigIfConnected()
+        }
+    }
+
+    fun setDnsUpstream(url: String) {
+        if (!DnsUpstream.allowed(url)) {
+            message("DNS 只接受 https:// 或 tls://")
+            return
+        }
+        scope.launch {
+            mutate { it.copy(settings = it.settings.copy(dnsUpstream = url.trim())) }
+            applyConfigIfConnected()
+        }
     }
 
     fun addHost(name: String, address: String) {
@@ -973,14 +1383,15 @@ class SessionController(
             logs.post(LogLevel.INFO, "刷新", "省电，这一轮不访问网络")
             return
         }
+        var transient: Exception? = null
         if (RefreshPolicy.subscriptionsDue(snapshot.settings.subscriptionUpdateHours)) {
             for (item in snapshot.subscriptions.toList()) {
                 val url = item.url ?: continue
                 try {
-                    when (val result = withContext(Dispatchers.IO) { http.fetch(url, item.etag, item.lastModified) }) {
+                    when (val result = withContext(Dispatchers.IO) { fetchSubscription(url, item.etag, item.lastModified, item.fetchMode) }) {
                         FetchResult.NotModified -> logs.post(LogLevel.INFO, "订阅", "没有变化")
                         is FetchResult.Updated -> applyBody(
-                            subscription = item.copy(etag = result.etag, lastModified = result.lastModified),
+                            subscription = item.copy(etag = result.etag, lastModified = result.lastModified).withUsage(result),
                             body = result.body,
                             announce = false,
                         )
@@ -990,6 +1401,7 @@ class SessionController(
                 } catch (error: Exception) {
                     // 失败留下这一份订阅原来的节点。不把异常原文写进日志，里面可能有地址。
                     logs.post(LogLevel.WARN, "订阅", safeMessage(error))
+                    if (error is IOException) transient = error
                 }
             }
         }
@@ -1010,8 +1422,11 @@ class SessionController(
                 throw cancelled
             } catch (error: Exception) {
                 logs.post(LogLevel.WARN, "规则", safeMessage(error))
+                if (error is IOException) transient = error
             }
         }
+        // 网络失败要让 Worker 重试。先不记刷新时间，否则下一轮会被间隔挡住。
+        if (transient != null) throw transient
         MaintenanceClock.mark(appContext)
     }
 
@@ -1068,16 +1483,15 @@ class SessionController(
             if (notice.body.isBlank()) notice.title else "${notice.title}：${notice.body}"
         }
         io.github.thethreedays.singboxclient.core.ExpiryReminder.message(account.expireAtEpochSec, System.currentTimeMillis() / 1000)?.let { reminder ->
-            ExpiryNotifier.show(appContext, reminder)
+            // 前台 VPN 通知是系统要求的。这里只控制到期这类可关闭的提醒。
+            if (book.notificationsEnabled) ExpiryNotifier.show(appContext, reminder)
+            // 通知权限可能被拒。到期文案同时放进面板提示，打开应用就能看见。
+            if (reminder !in panelNotices) panelNotices = panelNotices + reminder
         }
         rememberSecrets()
         publish()
         if (announce) message("已登录面板")
     }
-
-    private var panelUsage: String? = null
-    private var panelPlanName: String? = null
-    private var panelNotices: List<String> = emptyList()
 
     private fun formatUsage(upload: Long, download: Long, total: Long): String {
         val used = upload + download
@@ -1096,14 +1510,18 @@ class SessionController(
             return
         }
         if (parsed.nodes.isEmpty()) {
-            if (announce) message("没有解析到节点")
+            if (announce) message(parsed.skipReasons.firstOrNull() ?: "没有解析到节点")
             return
         }
         mutate { current ->
             ProfileEditor.upsert(current, subscription, parsed.nodes, System.currentTimeMillis()).first
         }
         if (announce) {
-            val skipped = if (parsed.skipped > 0) "，跳过 ${parsed.skipped} 条" else ""
+            val skipped = when {
+                parsed.skipReasons.isNotEmpty() -> "，${parsed.skipReasons.first()}"
+                parsed.skipped > 0 -> "，跳过 ${parsed.skipped} 条"
+                else -> ""
+            }
             message("已导入 ${parsed.nodes.size} 个节点$skipped")
         } else {
             logs.post(LogLevel.INFO, "订阅", "已更新 ${parsed.nodes.size} 个节点")
@@ -1111,15 +1529,73 @@ class SessionController(
     }
 
     private suspend fun mutate(block: (ProfileSnapshot) -> ProfileSnapshot) {
+        if (repository.unreadable) {
+            message("本地配置无法解密，已保留原文件。")
+            return
+        }
         book = withContext(Dispatchers.IO) { repository.update { current -> current.withActive(block(current.active)) } }
         publish()
     }
 
     private fun updateBook(block: (ProfileBook) -> ProfileBook) {
         scope.launch {
+            if (repository.unreadable) {
+                message("本地配置无法解密，已保留原文件。")
+                return@launch
+            }
             book = withContext(Dispatchers.IO) { repository.update(block) }
             publish()
         }
+    }
+
+    private suspend fun applyConfigIfConnected() {
+        if (TunnelRuntime.state.value.status != EngineStatus.Started) return
+        try {
+            val config = withContext(Dispatchers.Default) { buildConfig() }
+            withContext(Dispatchers.IO) {
+                store.write(BlobNames.ACTIVE_CONFIG, config.toByteArray(Charsets.UTF_8))
+            }
+            // 入站和路由变了，selector 切换不够，按新配置重连。
+            TunnelCapture.recover(appContext, snapshot.settings.tunEnabled)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            message(connectFailure(error))
+        }
+    }
+
+    private suspend fun switchLiveOutbound() {
+        try {
+            val config = withContext(Dispatchers.Default) { buildConfig() }
+            withContext(Dispatchers.IO) {
+                store.write(BlobNames.ACTIVE_CONFIG, config.toByteArray(Charsets.UTF_8))
+            }
+            val outbound = proxyDefault(config)
+            val switched = outbound != null &&
+                TunnelRuntime.activeEngine?.selectOutbound("proxy", outbound) == true
+            if (!switched) {
+                // selector 切不过去时整段重连。ACTIVE_CONFIG 已经是新节点，恢复后不会回到旧出口。
+                TunnelCapture.recover(appContext, snapshot.settings.tunEnabled)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            message(connectFailure(error))
+        }
+    }
+
+    private fun proxyDefault(config: String): String? = runCatching {
+        val root = kotlinx.serialization.json.Json.parseToJsonElement(config)
+            as kotlinx.serialization.json.JsonObject
+        val outbounds = root["outbounds"] as kotlinx.serialization.json.JsonArray
+        outbounds.map { it as kotlinx.serialization.json.JsonObject }
+            .first { (it["tag"] as kotlinx.serialization.json.JsonPrimitive).content == "proxy" }
+            .let { (it["default"] as kotlinx.serialization.json.JsonPrimitive).content }
+    }.getOrNull()
+
+    private fun connectFailure(error: Exception): String {
+        val text = error.message?.trim().orEmpty()
+        return if (text.isNotEmpty() && text.length <= 80 && !text.contains("://")) text else "连接失败"
     }
 
     private fun powerSaveMode(): Boolean {
@@ -1132,14 +1608,60 @@ class SessionController(
         return manager?.isInteractive != false
     }
 
+    private fun configSettings(): UserSettings {
+        val settings = snapshot.settings
+        // 某条订阅单独要求走代理时，即使全局是仅直连，也要打开回环 mixed。
+        if (settings.subscriptionFetchMode == FetchPolicy.DIRECT &&
+            FetchPolicy.wantsLocalProxy(settings.subscriptionFetchMode, snapshot.subscriptions.map { it.fetchMode })
+        ) {
+            return settings.copy(subscriptionFetchMode = FetchPolicy.AUTO)
+        }
+        return settings
+    }
+
+    private suspend fun fetchSubscription(
+        url: String,
+        etag: String?,
+        lastModified: String?,
+        overrideMode: String?,
+    ): FetchResult {
+        val mode = FetchPolicy.resolve(overrideMode, snapshot.settings.subscriptionFetchMode)
+        val userAgent = FetchPolicy.userAgent(snapshot.settings.subscriptionUserAgent)
+        val port = localProxyPort()
+        val tunnelActive = TunnelRuntime.state.value.status == EngineStatus.Started
+        val proxyReachable = http.proxyReachable(port)
+        val attempts = FetchPolicy.attempts(mode, tunnelActive, proxyReachable)
+        if (attempts.isEmpty()) throw SubscriptionParseException("本地代理不可达")
+        var last: Exception? = null
+        for ((index, attempt) in attempts.withIndex()) {
+            try {
+                return http.fetch(
+                    url,
+                    etag,
+                    lastModified,
+                    userAgent,
+                    if (attempt == FetchPolicy.PROXY) port else null,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                last = error
+                // 自动模式直连失败才改走代理。最后一次失败就把原因交回去。
+                if (index == attempts.lastIndex) throw error
+            }
+        }
+        throw last ?: SubscriptionParseException("订阅无法使用")
+    }
+
     private fun buildConfig(): String {
         val installed = installedRuleSets()
         val interval = PowerPolicy.urltestInterval(book.powerSaver, powerSaveMode())
+        val settings = configSettings()
         val key = ConfigGenerator.cacheKey(
             nodes = snapshot.nodes,
             selectedNodeId = snapshot.selectedNodeId,
             autoSelect = snapshot.autoSelect,
-            settings = snapshot.settings,
+            settings = settings,
             ruleSets = installed,
             groups = snapshot.groups,
             chain = snapshot.chain,
@@ -1148,13 +1670,14 @@ class SessionController(
             hosts = snapshot.hosts,
             rawConfig = snapshot.rawConfig,
             useRawConfig = snapshot.useRawConfig,
+            activeGroupId = snapshot.activeGroupId,
         )
         return configCache.getOrBuild(key) {
             ConfigGenerator.generate(
                 nodes = snapshot.nodes,
                 selectedNodeId = snapshot.selectedNodeId,
                 autoSelect = snapshot.autoSelect,
-                settings = snapshot.settings,
+                settings = settings,
                 ruleSets = installed,
                 groups = snapshot.groups,
                 chain = snapshot.chain,
@@ -1163,6 +1686,7 @@ class SessionController(
                 hosts = snapshot.hosts,
                 rawConfig = snapshot.rawConfig,
                 useRawConfig = snapshot.useRawConfig,
+                activeGroupId = snapshot.activeGroupId,
             )
         }
     }
@@ -1256,10 +1780,30 @@ class SessionController(
     }
 
     private fun startService() {
-        ContextCompat.startForegroundService(
-            appContext,
-            Intent(appContext, TunnelVpnService::class.java),
-        )
+        TunnelCapture.start(appContext, snapshot.settings.tunEnabled)
+    }
+
+    private fun localProxyPort(): Int {
+        if (!snapshot.settings.tunEnabled) return FetchPolicy.PROXY_ONLY_PORT
+        return snapshot.settings.shareLanPort.takeIf { it in 1024..65535 } ?: FetchPolicy.LOCAL_PROXY_PORT
+    }
+
+    private fun proxyEndpoint(settings: UserSettings): String {
+        if (settings.tunEnabled) return ""
+        val host = if (settings.shareLan) LanAddress.ipv4() ?: "0.0.0.0" else FetchPolicy.LOCAL_PROXY_HOST
+        return "$host:${FetchPolicy.PROXY_ONLY_PORT}"
+    }
+
+    private suspend fun restartCapture() {
+        TunnelCapture.stop(appContext)
+        val stopped = withTimeoutOrNull(8_000) {
+            TunnelRuntime.state.first { it.status == EngineStatus.Stopped }
+        }
+        if (stopped == null) {
+            message("切换模式超时")
+            return
+        }
+        connect()
     }
 
     private fun publish(ewma: Map<String, Double> = snapshot.ewmaMs) {
@@ -1268,8 +1812,13 @@ class SessionController(
         val current = states.value
         states.value = SessionUiState(
             busy = current.busy,
+            loaded = current.loaded,
             testing = current.testing,
             message = current.message,
+            diagnosing = current.diagnosing,
+            diagnostics = current.diagnostics,
+            exitLooking = current.exitLooking,
+            exitLookup = current.exitLookup,
             libboxLinked = TunnelRuntime.host?.capabilities?.libboxLinked == true,
             trafficAvailable = TunnelRuntime.host?.capabilities?.traffic == true,
             status = engineState.status,
@@ -1285,6 +1834,8 @@ class SessionController(
             theme = book.theme,
             language = book.language,
             powerSaver = book.powerSaver,
+            notificationsEnabled = book.notificationsEnabled,
+            webContentBlocking = WebContentBlocking.enabled(snapshot.ruleSets),
             utlsFingerprint = snapshot.settings.utlsFingerprint,
             ech = snapshot.settings.ech,
             postQuantum = snapshot.settings.postQuantum,
@@ -1303,7 +1854,6 @@ class SessionController(
             autoConnectUntrusted = book.autoConnectUntrusted,
             useRawConfig = snapshot.useRawConfig,
             panelNotices = panelNotices,
-            duressSet = book.duressHash.isNotBlank(),
             alwaysOn = lockdownState.alwaysOn,
             blockWithoutVpn = lockdownState.blockWithoutVpn,
             captivePortal = captivePortal,
@@ -1329,6 +1879,9 @@ class SessionController(
                     favorite = node.id in snapshot.favoriteIds,
                     region = io.github.thethreedays.singboxclient.core.NodeCatalog.region(node.name, node.server),
                     latencyMs = ewma[node.id],
+                    pinned = node.id in snapshot.pinnedNodeIds,
+                    timedOut = node.id in failed,
+                    subscription = snapshot.subscriptions.firstOrNull { node.id in it.nodeIds }?.name.orEmpty(),
                 )
             },
             subscriptions = snapshot.subscriptions.map { item ->
@@ -1337,8 +1890,22 @@ class SessionController(
                     name = item.name,
                     detail = "${item.nodeIds.size} 个节点",
                     remote = item.url != null,
+                    usedBytes = item.uploadBytes + item.downloadBytes,
+                    totalBytes = item.totalBytes,
+                    expireEpochSec = item.expireEpochSec,
+                    fetchMode = item.fetchMode,
                 )
             },
+            globalMode = snapshot.settings.globalMode,
+            tunEnabled = snapshot.settings.tunEnabled,
+            shareLan = snapshot.settings.shareLan,
+            shareLanPort = if (snapshot.settings.tunEnabled) snapshot.settings.shareLanPort else FetchPolicy.PROXY_ONLY_PORT,
+            proxyEndpoint = proxyEndpoint(snapshot.settings),
+            subscriptionFetchMode = snapshot.settings.subscriptionFetchMode,
+            subscriptionUserAgent = snapshot.settings.subscriptionUserAgent,
+            urlTestUrl = snapshot.settings.urlTestUrl,
+            dnsUpstream = snapshot.settings.dnsUpstream,
+            activeGroupId = snapshot.activeGroupId,
             ruleSets = snapshot.ruleSets.map { item ->
                 RuleSetRow(
                     id = item.id,
@@ -1352,27 +1919,33 @@ class SessionController(
             panelUsage = panelUsage,
         )
         rememberSecrets()
+        TunnelSignals.publishMode(appContext, snapshot.settings.tunEnabled)
     }
 
     private fun portalPresent(): Boolean {
         val manager = appContext.getSystemService(android.net.ConnectivityManager::class.java) ?: return false
-        return manager.allNetworks.any { network ->
-            val caps = manager.getNetworkCapabilities(network) ?: return@any false
-            io.github.thethreedays.singboxclient.core.CaptivePortal.affected(
-                buildSet {
-                    if (caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)) add("CAPTIVE_PORTAL")
-                },
-            )
+        // allNetworks 已弃用，部分系统还会因权限直接抛错。失败时当作没有门户。
+        return GuardedCall.orElse(false) {
+            manager.allNetworks.any { network ->
+                val caps = manager.getNetworkCapabilities(network) ?: return@any false
+                io.github.thethreedays.singboxclient.core.CaptivePortal.affected(
+                    buildSet {
+                        if (caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)) add("CAPTIVE_PORTAL")
+                    },
+                )
+            }
         }
     }
 
     private fun collectIntegrity(): io.github.thethreedays.singboxclient.core.IntegrityEvidence {
-        val actual = runCatching { signingSha256() }.getOrDefault("")
-        val maps = runCatching { java.io.File("/proc/self/maps").readText() }.getOrDefault("")
-        val su = listOf("/system/bin/su", "/system/xbin/su", "/sbin/su").filter { java.io.File(it).exists() }
-        val packages = runCatching {
+        val actual = GuardedCall.orElse("") { signingSha256() }
+        val maps = GuardedCall.orElse("") { java.io.File("/proc/self/maps").readText() }
+        val su = GuardedCall.orElse(emptyList()) {
+            listOf("/system/bin/su", "/system/xbin/su", "/sbin/su").filter { java.io.File(it).exists() }
+        }
+        val packages = GuardedCall.orElse(emptyList()) {
             appContext.packageManager.getInstalledPackages(0).map { it.packageName }
-        }.getOrDefault(emptyList())
+        }
         return io.github.thethreedays.singboxclient.core.IntegrityEvidence(
             expectedCertSha256 = io.github.thethreedays.singboxclient.BuildConfig.SIGNING_SHA256,
             actualCertSha256 = actual,
@@ -1420,6 +1993,16 @@ class SessionController(
         is SSLException -> "证书校验失败"
         else -> "导入失败"
     }
+}
+
+private fun StoredSubscription.withUsage(result: FetchResult.Updated): StoredSubscription {
+    val usage = result.usage ?: return this
+    return copy(
+        uploadBytes = usage.uploadBytes,
+        downloadBytes = usage.downloadBytes,
+        totalBytes = usage.totalBytes,
+        expireEpochSec = usage.expireEpochSec,
+    )
 }
 
 private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
